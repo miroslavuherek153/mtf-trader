@@ -312,6 +312,8 @@ ul.g-check li{padding:2px 0;}
   <label>Rozdíl broker − Binance (b.) <input id="g-t-basis" type="number" inputmode="decimal" step="0.1" value="0"></label>
   <ul class="g-check" id="g-t-warn"></ul>
   <button class="bp" id="g-t-add" style="margin-top:6px;">Přidat do Pozic</button>
+  <button class="bp" id="g-t-learn" style="margin-top:6px;">🎓 Zapsat jako tréninkový vstup (učení robota)</button>
+  <div style="font-size:10px;color:var(--t2);margin-top:4px;">Tréninkový vstup se jen zapíše na PC (přes Tailscale) – nic se neobchoduje. <a id="g-t-replay" href="https://do-mi.tailc15328.ts.net:8443/trenink.html" target="_blank" rel="noopener">🎓 Trénink na historii (replay)</a></div>
   <div style="font-size:10px;color:var(--t2);" id="g-acc"></div>
   <div style="font-size:10px;color:var(--t2);margin-top:4px;">Ceny zadávej podle svého brokera; „Teď“ přepočítá cenu Binance o zadaný rozdíl (u RoboForexu bývá −5 až −8). Po uzavření zapiš výsledek v Pozicích → do Journalu.</div>
 </div>
@@ -2346,6 +2348,19 @@ const GOLD = (() => {
     TR.forEach((k) => $(k).addEventListener('input', () => { if (k !== 't-basis') setMode('hand'); trade(); if (k === 't-basis') robotFill(); }));
     $('t-filled').addEventListener('change', () => { trade(); robotFill(); });
     $('t-add').onclick = addToPositions;
+    $('t-learn').onclick = async () => {
+      const e = parseFloat($('t-entry').value), tp = parseFloat($('t-tp').value), sl = parseFloat($('t-sl').value);
+      if (!tSide || !isFinite(e) || !isFinite(tp) || !isFinite(sl)) { alert('Zvol LONG/SHORT a vyplň vstup, TP i SL.'); return; }
+      const b = $('t-learn'), txt = b.textContent; b.disabled = true; b.textContent = 'Zapisuji…';
+      try {
+        const r = await fetch('https://do-mi.tailc15328.ts.net:8443/api/trenink/vstup', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ rezim: 'live', smer: tSide, vstup: e, sl, tp, poznamka: 'skener' }) });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.chyba || r.status);
+        b.textContent = '✓ Zapsáno ' + (tSide > 0 ? 'LONG ' : 'SHORT ') + j.vstup;
+      } catch (err) { alert('Nepodařilo se zapsat (zapnutý Tailscale a běžící PC?): ' + err.message); b.textContent = txt; }
+      setTimeout(() => { b.textContent = txt; b.disabled = false; }, 3000);
+    };
     ['bal', 'rp'].forEach((k) => document.getElementById(k).addEventListener('input', trade));
     document.getElementById('g-tabs').addEventListener('click', (e) => {
       const b = e.target.closest('button'); if (!b) return;
