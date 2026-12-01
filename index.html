@@ -876,9 +876,11 @@ function optLevels(d) {
   const out = [];
   if (o.call_wall) out.push({ name: `Opce: Call wall${z} · OI ${Math.round(o.call_wall_oi / 1000)}k`, p: o.call_wall + b, opt: 1 });
   if (o.put_wall) out.push({ name: `Opce: Put wall${z} · OI ${Math.round(o.put_wall_oi / 1000)}k`, p: o.put_wall + b, opt: 1 });
-  if (o.max_pain) out.push({ name: `Opce: Max pain ${exp}${z}`, p: o.max_pain + b, opt: 1 });
-  if (o.top_call_vol) out.push({ name: `Opce: Nejvíc callů ${exp}${z}`, p: o.top_call_vol + b, opt: 1 });
-  if (o.top_put_vol) out.push({ name: `Opce: Nejvíc putů ${exp}${z}`, p: o.top_put_vol + b, opt: 1 });
+  // max pain a nejobchodovanější striky patří k nejbližší expiraci – po ní už nic neznamenají (dřív visely i den po ní)
+  const live = !o.near_exp || o.near_exp >= new Date().toISOString().slice(0, 10);
+  if (o.max_pain && live) out.push({ name: `Opce: Max pain ${exp}${z}`, p: o.max_pain + b, opt: 1 });
+  if (o.top_call_vol && live) out.push({ name: `Opce: Nejvíc callů ${exp}${z}`, p: o.top_call_vol + b, opt: 1 });
+  if (o.top_put_vol && live) out.push({ name: `Opce: Nejvíc putů ${exp}${z}`, p: o.top_put_vol + b, opt: 1 });
   return out;
 }
 function levelsBox(d) {
@@ -1109,7 +1111,8 @@ async function startScan(auto = false) {
   // Rozdíl zlata broker − Binance je v posledním stavu z PC; starší než hodina = načíst znovu (jedno volání GitHubu).
   if (syms.includes('XAU/USD') && botCfg.repo && botCfg.token) {
     const ag = ageMinutes(botData && botData.generated);
-    if (ag === null || ag > 60) await loadBots();
+    // + stav bez měření rozdílu (starší než 10 min) = načíst znovu (telefon měl uložený stav z doby před měřením)
+    if (ag === null || ag > 60 || (!(botData && botData.xau_basis) && ag > 10)) await loadBots();
   }
   await loadOpce();
   await Promise.all(bn.map(sym => scanOne(sym, prevScan, false)));
@@ -1151,9 +1154,11 @@ async function scanOne(sym, prevScan, throttle) {
       const sig = overall >= 62 ? 'bull' : overall <= 38 ? 'bear' : 'neu';
       const atrV = a1h.atrV;
       const stops = sig !== 'neu' ? computeStops(c1h, price, atrV, sig === 'bull') : null;
-      // Shoda: aspoň 2 ze 3 rámců (1H/4H/1D) ukazují stejným směrem
+      // Shoda: aspoň 2 ze 3 rámců ve SMĚRU SIGNÁLU. Oprava 2026-12-01: dřív stačily 2 stejné rámce v jakémkoli směru,
+      // takže SHORT (drží ho jen 1D s váhou 2) při 1H a 4H nahoru ukazoval "MTF ✓".
       const trends = [a1h.trend, a4h.trend, a1d.trend];
-      const confluent = trends.filter(t => t === 'bull').length >= 2 || trends.filter(t => t === 'bear').length >= 2;
+      const nB = trends.filter(t => t === 'bull').length, nS = trends.filter(t => t === 'bear').length;
+      const confluent = sig === 'bull' ? nB >= 2 : sig === 'bear' ? nS >= 2 : (nB >= 2 || nS >= 2);
       // Změna skóre jen proti nedávnému scanu ve stejném režimu (dřív i proti scanu starému hodiny/dny po otevření appky).
       const pv = prevScan[sym];
       const prevOverall = pv && pv.mode === scanMode && pv.ts && Date.now() - pv.ts < 3 * 36e5 ? pv.overall : null;
@@ -1205,7 +1210,12 @@ function buildCard(d) {
     const slFmt = fmtP(d.stops.sl, d.sym), tpFmt = fmtP(d.stops.tp, d.sym);
     sigTxt = `${dirWord} setup: SL ${slFmt} (${d.stops.slBasis}) → TP ${tpFmt} (${d.stops.tpBasis})`;
     if (weakTrend) sigTxt += ' ⚠️ ADX < 20 — slabý trend, vyšší riziko falešného signálu.';
-    if (!d.confluent) sigTxt += ' ⚠️ Rámce (1H/4H/1D) si neodpovídají — nižší kvalita signálu.';
+    if (!d.confluent) {
+      // které rámce jdou se signálem a které proti (signál pak drží hlavně vyšší rámec s větší vahou)
+      const L = d.labels || ['1H', '4H', '1D'], tr = [d.a1h.trend, d.a4h.trend, d.a1d.trend], opp = d.sig === 'bull' ? 'bear' : 'bull';
+      const se = L.filter((_, i) => tr[i] === d.sig), proti = L.filter((_, i) => tr[i] === opp);
+      sigTxt += ` ⚠️ Ve směru signálu jen ${se.join(', ') || 'žádný rámec'}${proti.length ? ', proti jde ' + proti.join(', ') : ''} – signál drží hlavně vyšší rámec s větší vahou, pro obchod v rámci dne nízká kvalita.`;
+    }
   }
   const sigIcon = d.sig === 'bull' ? '🟢 LONG signal' : d.sig === 'bear' ? '🔴 SHORT signal' : '⚪ Žádný signal';
   let sniperTxt = '';
