@@ -270,7 +270,8 @@ ul.g-check li{padding:2px 0;}
 <div id="scanCards"></div>
 <details class="card" style="margin-top:4px;"><summary style="font-size:12px;color:var(--t2);cursor:pointer;">Co víme z testů (signály berte jako informaci)</summary>
 <div style="font-size:11px;color:var(--t2);line-height:1.5;margin-top:6px;">
-• <b>Skóre tohoto skeneru (EMA, RSI, ADX, objem, váhy rámců, prahy 62/38, stopy) zatím otestované není.</b> Dřívější test „MTF“ (−0,01 až −0,4 R na obchod) byl na jiném pravidle (Elderova trojitá obrazovka), ne na tomhle skóre.<br>
+• <b>Režim Scalp minuty je v testu ztrátový:</b> kód karty beze změny na minutových datech zlata u brokera 2018–9/2025 dal 95 426 vstupů, průměr −0,24 R na obchod (každý rok i každá hodina v minusu), horší než náhodná minuta téhož dne. Varování H1, VWAP a malý prostor výsledek nezlepšila (test 1. 12. 2026).<br>
+• <b>Skóre v režimech Swing a Scalp hodiny zatím otestované není.</b> Dřívější test „MTF“ (−0,01 až −0,4 R na obchod) byl na jiném pravidle (Elderova trojitá obrazovka), ne na tomhle skóre.<br>
 • Filtr podle toku objednávek z Binance ho nezlepšil (BTC/ETH 2020–23).<br>
 • „Sniper“ s cílem 0,5× ATR a stopem 1× ATR potřebuje přes 67 % úspěšných obchodů; podobný test malých cílů na zlatě dal 56 % proti potřebným 77 %.<br>
 • Skalpování na 1–5 minut na zlatě (vstupy podle linií, malý stop) dalo po spreadu kolem −0,45 R na obchod – spread je proti malému cíli velký.<br>
@@ -693,14 +694,21 @@ const MODES = {
 let scanMode = 'swing';
 try { if (MODES[localStorage.getItem('mtf_mode')]) scanMode = localStorage.getItem('mtf_mode'); } catch (e) {}
 let autoTimer = null;
+// Režim minut v testu 1. 12. 2026 (robot repo research/pro_oponenta/MTF_SKENER_MINUTY_VYSLEDEK.md): kód karty beze změny
+// na minutových datech zlata u brokera 2018-01 až 2025-09, 95 426 vstupů, průměr −0,237 R, horší než náhodná minuta téhož dne.
+// Proto v tomto režimu signál jen jako informace (ne doporučení ke vstupu) a varování bez „nevstupovat“ (se souhlasem uživatele).
+const MIN_LOSS = 'v testu ztrátový (−0,24 R na obchod)';
+function modeHintTxt(m) {
+  return m === 'min'
+    ? 'Obchody na 1–2 minuty: směr z 1m/5m/15m, stop podle 1m. Signál tohoto režimu je ' + MIN_LOSS + ' – jen informace, ne pokyn ke vstupu.'
+    : m === 'hod' ? 'Obchody na 1–2 hodiny: směr z 15m/1H/4H, stop podle 15m.' : 'Obchody na hodiny až dny: směr z 1H/4H/1D, stop podle 1H.';
+}
 function setMode(m) {
   if (scanning || !MODES[m]) return;
   scanMode = m;
   try { localStorage.setItem('mtf_mode', m); } catch (e) {}
   document.querySelectorAll('#modePills .pi').forEach(p => p.classList.toggle('on', p.dataset.mode === m));
-  document.getElementById('modeHint').textContent = m === 'min'
-    ? 'Obchody na 1–2 minuty: směr z 1m/5m/15m, stop podle 1m. Spread zlata (~0,2–0,4 b.) bere velkou část malého cíle.'
-    : m === 'hod' ? 'Obchody na 1–2 hodiny: směr z 15m/1H/4H, stop podle 15m.' : 'Obchody na hodiny až dny: směr z 1H/4H/1D, stop podle 1H.';
+  document.getElementById('modeHint').textContent = modeHintTxt(m);
   lastScan = {}; document.getElementById('scanCards').innerHTML = ''; document.getElementById('scanSummary').innerHTML = '';
   setAuto(document.getElementById('autoScan').checked);
 }
@@ -722,7 +730,7 @@ function refreshScanCards() {
 }
 // Objem na zvolené riziko z Kalkulátoru (zůstatek × riziko %) a stop ze signálu
 function contractOf(sym) { return sym.includes('XAU') ? 100 : (sym.includes('BTC') || sym.includes('ETH')) ? 1 : isForexSym(sym) ? 100000 : 1; }
-function sizeBox(d) {
+function sizeBox(d, jenObjem) {
   if (!d.stops) return '';
   const bal = parseFloat(document.getElementById('bal')?.value) || 0, rp = parseFloat(document.getElementById('rp')?.value) || 1;
   const slDist = Math.abs(d.price - d.stops.sl), tpDist = Math.abs(d.stops.tp - d.price);
@@ -738,7 +746,7 @@ function sizeBox(d) {
   const main = lots >= 0.01
     ? `<b>${lots.toFixed(2)} lotu = ${unitTxt}</b> při stopu ${fmtP(slDist, d.sym)}${per} · riziko ${fmtP(realRisk, 'X')} $`
     : `<b style="color:var(--r);">Neobchodovat:</b> i nejmenší objem 0,01 lotu by riskoval ${fmtP(minRisk, 'X')} $ (${(minRisk / bal * 100).toFixed(1)} % účtu).`;
-  return `<div style="margin-top:6px;">${dayBoxHtml()}</div>` + `<div class="sig-box" style="margin-top:6px;background:var(--bg2);color:var(--t1);"><div class="sig-title">⚖️ Objem na ${rp} % rizika (${fmtP(riskUsd, 'X')} $ z ${Math.round(bal)} $)</div>
+  return (jenObjem ? '' : `<div style="margin-top:6px;">${dayBoxHtml()}</div>`) + `<div class="sig-box" style="margin-top:6px;background:var(--bg2);color:var(--t1);"><div class="sig-title">⚖️ Objem na ${rp} % rizika (${fmtP(riskUsd, 'X')} $ z ${Math.round(bal)} $)</div>
     <div style="font-size:12px;">${main}</div>${spreadWarn}
     <div style="font-size:10px;color:var(--t2);margin-top:2px;">Zůstatek a % rizika se berou z Kalkulátoru${settingsSaved() ? '' : ' — <b>zatím výchozích 1000 $, zadej tam skutečný zůstatek</b>'}.</div></div>`;
 }
@@ -1186,15 +1194,18 @@ function renderSummary() {
     .sort((a, b) => Math.abs(b.overall - 50) - Math.abs(a.overall - 50));
   if (!rows.length) { box.innerHTML = ''; return; }
   const arrow = t => t === 'bull' ? '<span class="sm-up">▲</span>' : t === 'bear' ? '<span class="sm-dn">▼</span>' : '<span class="sm-n">→</span>';
-  const sigTxt = d => d.sig === 'bull' ? '<span class="sm-up">LONG</span>' : d.sig === 'bear' ? '<span class="sm-dn">SHORT</span>' : '<span class="sm-n">čekat</span>';
+  const isMin = rows[0].mode === 'min';
+  // Režim minut: směr skóre jen šedě jako informace (v testu ztrátový), ne LONG/SHORT
+  const sigTxt = d => isMin ? `<span class="sm-n">${d.sig === 'bull' ? 'nahoru' : d.sig === 'bear' ? 'dolů' : '–'}</span>`
+    : d.sig === 'bull' ? '<span class="sm-up">LONG</span>' : d.sig === 'bear' ? '<span class="sm-dn">SHORT</span>' : '<span class="sm-n">čekat</span>';
   const L = rows[0].labels || ['1H', '4H', '1D'];
   box.innerHTML = `<div class="card sm-card"><div class="sl" style="margin-bottom:6px;">Přehled · ${MODES[rows[0].mode || 'swing'].name} · ${new Date().toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</div>
-  <table class="sm-t"><thead><tr><th>Instrument</th><th>Cena</th><th>${L[2]}</th><th>${L[1]}</th><th>${L[0]}</th><th>Skóre</th><th>Signál</th></tr></thead><tbody>
+  <table class="sm-t"><thead><tr><th>Instrument</th><th>Cena</th><th>${L[2]}</th><th>${L[1]}</th><th>${L[0]}</th><th>Skóre</th><th>${isMin ? 'Směr' : 'Signál'}</th></tr></thead><tbody>
   ${rows.map(d => `<tr onclick="loadCalc('${d.sym}')"><td><b>${d.sym.replace('/', '')}</b>${d.confluent ? '' : ' <span title="rámce si neodpovídají" class="sm-n">·</span>'}</td>
     <td>${fmtP(d.price, d.sym)}</td><td>${arrow(d.a1d.trend)}</td><td>${arrow(d.a4h.trend)}</td><td>${arrow(d.a1h.trend)}</td>
     <td><div class="sm-bar"><div style="width:${d.overall}%;background:${d.sig === 'bull' ? 'var(--g)' : d.sig === 'bear' ? 'var(--r)' : 'var(--t3)'}"></div></div>${d.overall}</td>
     <td>${sigTxt(d)}</td></tr>`).join('')}
-  </tbody></table><div style="font-size:10px;color:var(--t2);margin-top:4px;">Klepnutím na řádek předvyplníte kalkulátor. Seřazeno od nejsilnějšího signálu.</div></div>`;
+  </tbody></table><div style="font-size:10px;color:var(--t2);margin-top:4px;">${isMin ? `Režim minut: signál ${MIN_LOSS}, není to doporučení ke vstupu. ` : ''}Klepnutím na řádek předvyplníte kalkulátor. Seřazeno od nejsilnějšího signálu.</div></div>`;
 }
 
 function buildCard(d) {
@@ -1217,7 +1228,12 @@ function buildCard(d) {
       sigTxt += ` ⚠️ Ve směru signálu jen ${se.join(', ') || 'žádný rámec'}${proti.length ? ', proti jde ' + proti.join(', ') : ''} – signál drží hlavně vyšší rámec s větší vahou, pro obchod v rámci dne nízká kvalita.`;
     }
   }
-  const sigIcon = d.sig === 'bull' ? '🟢 LONG signal' : d.sig === 'bear' ? '🔴 SHORT signal' : '⚪ Žádný signal';
+  // Režim minut: v testu ztrátový → směr jen jako informace, SL/TP a objem sbalené (ne doporučení ke vstupu)
+  const minSig = d.mode === 'min' && d.sig !== 'neu';
+  const sigIcon = minSig ? `${d.sig === 'bull' ? '▲ Skóre nahoru' : '▼ Skóre dolů'} – ${MIN_LOSS}`
+    : d.sig === 'bull' ? '🟢 LONG signal' : d.sig === 'bear' ? '🔴 SHORT signal' : '⚪ Žádný signal';
+  const minInfo = 'Není to doporučení ke vstupu. Kód této karty na minutových datech zlata u brokera (2018–9/2025): 95 426 vstupů, průměr −0,24 R, horší než náhodná minuta téhož dne; spread sebere asi čtvrtinu rizika.'
+    + (d.sym === 'XAU/USD' ? '' : ` U ${d.sym} netestováno.`);
   let sniperTxt = '';
   if (d.sig !== 'neu') {
     const sn = computeSniperStops(p, d.atrV, d.sig === 'bull');
@@ -1253,8 +1269,8 @@ function buildCard(d) {
       <div class="score-lbl"><span>Bear 0</span><span>Skóre: ${d.overall}/100${deltaTxt}</span><span>100 Bull</span></div>
       <div class="score-bar"><div class="score-fill" style="width:${d.overall}%;background:${d.sig === 'bull' ? 'var(--g)' : d.sig === 'bear' ? 'var(--r)' : 'var(--t2)'}"></div></div>
     </div>
-    <div class="sig-box ${d.sig}"><div class="sig-title">${sigIcon}</div><div style="font-size:11px;">${sigTxt}</div></div>${d.sym === 'XAU/USD' && d.sig !== 'neu' && typeof GOLD !== 'undefined' ? GOLD.conflict(d.sig === 'bull' ? 1 : -1) : ''}${d.sym === 'XAU/USD' ? '<div style="font-size:11px;margin-top:4px;"><a href="#" onclick="GOLD.open();return false;" style="color:var(--g);">Zlatý detail →</a></div>' : ''}
-    ${sizeBox(d)}
+    <div class="sig-box ${minSig ? 'neu' : d.sig}"><div class="sig-title">${sigIcon}</div><div style="font-size:11px;">${minSig ? minInfo : sigTxt}</div></div>${d.sym === 'XAU/USD' && d.sig !== 'neu' && typeof GOLD !== 'undefined' ? GOLD.conflict(d.sig === 'bull' ? 1 : -1, d.mode) : ''}${d.sym === 'XAU/USD' ? '<div style="font-size:11px;margin-top:4px;"><a href="#" onclick="GOLD.open();return false;" style="color:var(--g);">Zlatý detail →</a></div>' : ''}
+    ${minSig ? `<div style="margin-top:6px;">${dayBoxHtml()}</div><details class="lv-box" onclick="event.stopPropagation()"><summary>Kdybys přesto vstupoval: SL/TP a objem (${MIN_LOSS})</summary><div style="font-size:11px;margin-top:4px;">${sigTxt}</div>${sizeBox(d, true)}</details>` : sizeBox(d)}
     ${levelsBox(d)}
     ${sniperTxt}
   </div>`;
@@ -2365,22 +2381,26 @@ const GOLD = (() => {
     }
   }
 
-  // Varování ke XAU signálu scanneru: signál proti prostoru (reliéf pod 4 b.) nebo proti H1
-  function conflict(dir) {
+  // Varování ke XAU signálu scanneru: signál proti prostoru (reliéf pod 4 b.) nebo proti H1.
+  // Režim minut (mode 'min'): test 1. 12. 2026 žádné z varování nedoložil (H1 a VWAP bez rozdílu, prostor < 4 b. o 0,07 R horší,
+  // ale pod prahem a signál ztrátový i bez varování) → jen informace bez „nevstupovat“. Swing a hodiny beze změny (netestováno).
+  function conflict(dir, scanMode) {
     if (!S.ts || Date.now() - S.ts > 15 * 60e3) return '';
-    const why = [];
+    const why = [], isMin = scanMode === 'min';
     const room = dir > 0 ? S.roomL : S.roomS;
-    if (room != null && room < 4) why.push(`do překážky jen ${fmt(room)} b. (reliéf)`);
-    if (S.dH1 && S.dH1 !== dir) why.push('H1 jde proti');
-    if (S.vSide && S.vSide !== dir) why.push(dir > 0 ? 'cena pod VWAP' : 'cena nad VWAP');
+    if (room != null && room < 4) why.push(`do překážky jen ${fmt(room)} b. (reliéf)` + (isMin ? ' – v testu o 0,07 R horší' : ''));
+    if (S.dH1 && S.dH1 !== dir) why.push('H1 jde proti' + (isMin ? ' – v testu bez rozdílu' : ''));
+    if (S.vSide && S.vSide !== dir) why.push((dir > 0 ? 'cena pod VWAP' : 'cena nad VWAP') + (isMin ? ' – v testu bez rozdílu' : ''));
     if (!why.length) return '';
+    if (isMin) return `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:var(--bg2);color:var(--t2);font-size:11px;">ℹ️ Pro informaci (v testu režimu minut žádné varování výsledek nezlepšilo): ${escHtml(why.join(', '))}. <a href="#" onclick="GOLD.open();return false;" style="color:inherit;">Zlatý detail →</a></div>`;
     return `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:var(--rl);color:var(--rlt);font-size:11px;font-weight:600;">⛔ Signál proti prostoru – nevstupovat: ${escHtml(why.join(', '))}. <a href="#" onclick="GOLD.open();return false;" style="color:inherit;">Zlatý detail →</a></div>`;
   }
   function scanNote() {
     const d = (typeof lastScan === 'object' && lastScan) ? lastScan['XAU/USD'] : null;
     const box = $('scan');
     if (!d || !d.sig || d.sig === 'neu') { box.innerHTML = '<span style="color:var(--t2)">Scanner: u XAU teď bez signálu.</span>'; return; }
-    const dir = d.sig === 'bull' ? 1 : -1, c = conflict(dir);
+    const dir = d.sig === 'bull' ? 1 : -1, c = conflict(dir, d.mode);
+    if (d.mode === 'min') { box.innerHTML = `Scanner (minuty): skóre ${dir > 0 ? 'nahoru' : 'dolů'} – <b>${MIN_LOSS}</b>, není to pokyn ke vstupu.` + c; return; }
     box.innerHTML = `Scanner: <b style="color:var(${dir > 0 ? '--g' : '--r'})">${dir > 0 ? 'LONG' : 'SHORT'} signál</b>` + (c || ' <span style="color:var(--g)">– prostor i H1 souhlasí</span>');
   }
 
@@ -2568,9 +2588,7 @@ GOLD.init();
 (function initModeUI() {
   document.querySelectorAll('#modePills .pi').forEach(p => p.classList.toggle('on', p.dataset.mode === scanMode));
   const h = document.getElementById('modeHint');
-  if (h) h.textContent = scanMode === 'min'
-    ? 'Obchody na 1–2 minuty: směr z 1m/5m/15m, stop podle 1m. Spread zlata (~0,2–0,4 b.) bere velkou část malého cíle.'
-    : scanMode === 'hod' ? 'Obchody na 1–2 hodiny: směr z 15m/1H/4H, stop podle 15m.' : 'Obchody na hodiny až dny: směr z 1H/4H/1D, stop podle 1H.';
+  if (h) h.textContent = modeHintTxt(scanMode);
   setAuto(false);
 })();
 loadLastScanFromStorage();
