@@ -270,7 +270,7 @@ ul.g-check li{padding:2px 0;}
 <div id="scanCards"></div>
 <details class="card" style="margin-top:4px;"><summary style="font-size:12px;color:var(--t2);cursor:pointer;">Co víme z testů (signály berte jako informaci)</summary>
 <div style="font-size:11px;color:var(--t2);line-height:1.5;margin-top:6px;">
-• MTF skener (trend 1D/4H/1H + vstup) byl v testech na historii mírně ztrátový (−0,01 až −0,4 R na obchod).<br>
+• <b>Skóre tohoto skeneru (EMA, RSI, ADX, objem, váhy rámců, prahy 62/38, stopy) zatím otestované není.</b> Dřívější test „MTF“ (−0,01 až −0,4 R na obchod) byl na jiném pravidle (Elderova trojitá obrazovka), ne na tomhle skóre.<br>
 • Filtr podle toku objednávek z Binance ho nezlepšil (BTC/ETH 2020–23).<br>
 • „Sniper“ s cílem 0,5× ATR a stopem 1× ATR potřebuje přes 67 % úspěšných obchodů; podobný test malých cílů na zlatě dal 56 % proti potřebným 77 %.<br>
 • Skalpování na 1–5 minut na zlatě (vstupy podle linií, malý stop) dalo po spreadu kolem −0,45 R na obchod – spread je proti malému cíli velký.<br>
@@ -308,14 +308,15 @@ ul.g-check li{padding:2px 0;}
   <div class="g-row"><span>Objem (účet a riziko z Kalkulátoru)</span><span class="g-mono g-b" id="g-t-lot">–</span></div>
   <div class="g-row"><span>Zisk při TP / ztráta při SL</span><span class="g-mono" id="g-t-usd">–</span></div>
   <label>Obchod je otevřený (vstup vyplněn) <input id="g-t-filled" type="checkbox" style="width:auto"></label>
-  <div class="g-row"><span>Teď (podle ceny Binance)</span><span class="g-mono" id="g-t-now">–</span></div>
-  <label>Rozdíl broker − Binance (b.) <input id="g-t-basis" type="number" inputmode="decimal" step="0.1" value="0"></label>
+  <div class="g-row"><span>Teď (cena Binance přepočtená na brokera)</span><span class="g-mono" id="g-t-now">–</span></div>
+  <label>Rozdíl broker − Binance (b.) <input id="g-t-basis" type="number" inputmode="decimal" step="0.1" value="-6.6"></label>
+  <div style="font-size:10px;color:var(--t2);margin:-2px 0 4px;" id="g-t-basis-src"></div>
   <ul class="g-check" id="g-t-warn"></ul>
   <button class="bp" id="g-t-add" style="margin-top:6px;">Přidat do Pozic</button>
   <button class="bp" id="g-t-learn" style="margin-top:6px;">🎓 Zapsat jako tréninkový vstup (učení robota)</button>
   <div style="font-size:10px;color:var(--t2);margin-top:4px;">Tréninkový vstup se jen zapíše na PC (přes Tailscale) – nic se neobchoduje. <a id="g-t-replay" href="https://do-mi.tailc15328.ts.net:8443/trenink.html" target="_blank" rel="noopener">🎓 Trénink na historii (replay)</a></div>
   <div style="font-size:10px;color:var(--t2);" id="g-acc"></div>
-  <div style="font-size:10px;color:var(--t2);margin-top:4px;">Ceny zadávej podle svého brokera; „Teď“ přepočítá cenu Binance o zadaný rozdíl (u RoboForexu bývá −5 až −8). Po uzavření zapiš výsledek v Pozicích → do Journalu.</div>
+  <div style="font-size:10px;color:var(--t2);margin-top:4px;">Ceny zadávej podle svého brokera. Detail počítá z Binance a všechny ceny ukazuje přepočtené o rozdíl broker − Binance (u RoboForexu kolem −6,6; doplňuje se sám z měření PC). Po uzavření zapiš výsledek v Pozicích → do Journalu.</div>
 </div>
 
 <div class="card"><div class="sl">Směr</div>
@@ -665,6 +666,21 @@ async function fetchCandles(symbol, interval, outputsize = 55) {
 // XAUUSDT bývá o ~5–8 USD výš než spot u brokera; akciové kontrakty se obchodují 24/7.
 const BINANCE = { 'XAU/USD': 'XAUUSDT', 'BTC/USD': 'BTCUSDT', 'ETH/USD': 'ETHUSDT', 'AAPL': 'AAPLUSDT',
   'NVDA': 'NVDAUSDT', 'TSLA': 'TSLAUSDT', 'SPY': 'SPYUSDT' };
+// Rozdíl broker − Binance u zlata (oprava 2026-12-01): XAUUSDT je o ~6,6 b. výš než XAUUSD u RoboForexu (MT5, medián
+// minut 24. 11.–1. 12., p10–p90 ±0,4). Dřív karta ukazovala cenu, SL, TP a úrovně v cenách Binance – opsaný SL byl
+// u shortu o ~6,6 b. dál (riziko ~+20 %), u longu blíž. Teď se svíčky zlata z Binance hned přepočítají na brokera;
+// ukazatele (EMA, RSI, ATR, ADX) na posunu nezávisí, vzdálenosti a objem zůstávají stejné.
+// Aktuální rozdíl měří PC každých 15 min (status.json pro záložku Roboti); bez něj platí naměřených −6,6.
+const XAU_BASIS_FALLBACK = -6.6;
+function xauBasis() {
+  try {
+    const b = botData && botData.xau_basis, t = b ? Date.parse(b.last_utc) : NaN;
+    if (b && isFinite(b.v) && Math.abs(b.v) < 30 && Date.now() - t < 4 * 864e5)
+      return { v: +b.v, src: 'měří PC, ' + new Date(t).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) };
+  } catch (e) { /* stav z PC ještě není načtený */ }
+  return { v: XAU_BASIS_FALLBACK, src: 'odhad z 1. 12. (stav z PC není)' };
+}
+const fmtBasis = v => (v > 0 ? '+' : '−') + Math.abs(v).toFixed(2).replace('.', ',');
 const BN_IV = { '1min': '1m', '5min': '5m', '15min': '15m', '1h': '1h', '4h': '4h', '1day': '1d' };
 
 // Režimy scanneru podle délky obchodu. Názvy rámců jsou intervaly Twelve Data (Binance přes BN_IV).
@@ -736,7 +752,16 @@ async function fetchBinance(sym, interval, n) {
   if (!res.ok) throw new Error(`Binance HTTP ${res.status}`);
   const k = await res.json();
   if (!Array.isArray(k) || !k.length) throw new Error('Binance: žádná data pro ' + sym);
-  return k.map(x => ({ datetime: new Date(x[0]).toISOString(), open: x[1], high: x[2], low: x[3], close: x[4], volume: x[5] }));
+  // Zlato v cenách brokera (viz xauBasis); closed = svíčka už skončila (poslední bývá rozběhnutá)
+  const b = sym === 'XAU/USD' ? xauBasis().v : 0, sh = v => b ? (+v + b).toFixed(3) : v, now = Date.now();
+  return k.map(x => ({ datetime: new Date(x[0]).toISOString(), open: sh(x[1]), high: sh(x[2]), low: sh(x[3]), close: sh(x[4]), volume: x[5], closed: +x[6] < now }));
+}
+// Jen uzavřené svíčky (oprava 2026-12-01): rozběhnutá svíčka měnila ATR/ADX/EMA podle minuty, ve kterou se skenovalo
+// (na začátku hodiny ATR až o ~6 % menší = jiný SL i objem). Twelve Data vrací rozběhnutou svíčku jako poslední.
+function closedOnly(c) {
+  if (!c || c.length < 2) return c;
+  const last = c[c.length - 1];
+  return (last.closed === false || last.closed === undefined) ? c.slice(0, -1) : c;
 }
 const isBinanceSym = sym => !!BINANCE[sym];
 async function fetchCandlesAny(sym, interval, n = 55) {
@@ -796,12 +821,14 @@ function optLevels(d) {
   if (!o) return [];
   const exp = o.near_exp ? o.near_exp.slice(8, 10) + '.' + o.near_exp.slice(5, 7) + '.' : '';
   const z = d.sym === 'XAU/USD' ? ' (z GLD)' : '';
+  // XAU úrovně z GLD jsou přepočtené cenou Binance (opcni_mapa.py) -> stejný posun na brokera jako svíčky
+  const b = d.sym === 'XAU/USD' ? (d.basis || 0) : 0;
   const out = [];
-  if (o.call_wall) out.push({ name: `Opce: Call wall${z} · OI ${Math.round(o.call_wall_oi / 1000)}k`, p: o.call_wall, opt: 1 });
-  if (o.put_wall) out.push({ name: `Opce: Put wall${z} · OI ${Math.round(o.put_wall_oi / 1000)}k`, p: o.put_wall, opt: 1 });
-  if (o.max_pain) out.push({ name: `Opce: Max pain ${exp}${z}`, p: o.max_pain, opt: 1 });
-  if (o.top_call_vol) out.push({ name: `Opce: Nejvíc callů ${exp}${z}`, p: o.top_call_vol, opt: 1 });
-  if (o.top_put_vol) out.push({ name: `Opce: Nejvíc putů ${exp}${z}`, p: o.top_put_vol, opt: 1 });
+  if (o.call_wall) out.push({ name: `Opce: Call wall${z} · OI ${Math.round(o.call_wall_oi / 1000)}k`, p: o.call_wall + b, opt: 1 });
+  if (o.put_wall) out.push({ name: `Opce: Put wall${z} · OI ${Math.round(o.put_wall_oi / 1000)}k`, p: o.put_wall + b, opt: 1 });
+  if (o.max_pain) out.push({ name: `Opce: Max pain ${exp}${z}`, p: o.max_pain + b, opt: 1 });
+  if (o.top_call_vol) out.push({ name: `Opce: Nejvíc callů ${exp}${z}`, p: o.top_call_vol + b, opt: 1 });
+  if (o.top_put_vol) out.push({ name: `Opce: Nejvíc putů ${exp}${z}`, p: o.top_put_vol + b, opt: 1 });
   return out;
 }
 function levelsBox(d) {
@@ -902,11 +929,12 @@ function adx(candles, n = 14) {
 // Volume ratio — objem poslední UZAVŘENÉ svíčky vs průměr n svíček před ní. Vrací null když data nemají objem (některé FX páry).
 // Oprava: dřív se bral objem poslední, ještě rozpracované svíčky (Twelve Data ji vrací jako poslední) —
 // ten je na začátku hodiny/dne vždy malý, takže volR vycházel systematicky < 0.7 a tlumil skóre.
+// Od 2026-12-01 dostává analyzeTF už jen uzavřené svíčky (closedOnly), takže poslední prvek = poslední uzavřená.
 function volRatio(candles, n = 20) {
   const vols = candles.map(c => parseFloat(c.volume || 0));
   if (vols.length < 3 || vols.every(v => v === 0)) return null;
-  const last = vols[vols.length - 2];
-  const histo = vols.slice(-n - 2, -2);
+  const last = vols[vols.length - 1];
+  const histo = vols.slice(-n - 1, -1);
   const avg = histo.length ? histo.reduce((a, b) => a + b, 0) / histo.length : 0;
   return avg > 0 ? last / avg : null;
 }
@@ -1028,6 +1056,11 @@ async function startScan(auto = false) {
   }
   const bn = syms.filter(isBinanceSym), td = syms.filter(s => !isBinanceSym(s));
   log(`Scan ${syms.length} instrumentů (${MODES[scanMode].name}: ${MODES[scanMode].labels.join(' + ')}): ${bn.length} z Binance najednou` + (td.length ? `, ${td.length} z Twelve Data po 8 s (limit 8 volání/min)` : '') + '…');
+  // Rozdíl zlata broker − Binance je v posledním stavu z PC; starší než hodina = načíst znovu (jedno volání GitHubu).
+  if (syms.includes('XAU/USD') && botCfg.repo && botCfg.token) {
+    const ag = ageMinutes(botData && botData.generated);
+    if (ag === null || ag > 60) await loadBots();
+  }
   await loadOpce();
   await Promise.all(bn.map(sym => scanOne(sym, prevScan, false)));
   for (const sym of td) {
@@ -1059,8 +1092,10 @@ async function scanOne(sym, prevScan, throttle) {
       } else {
         [c1h, c4h, c1d] = await Promise.all(M.tfs.map(tf => fetchBinance(sym, tf, NBARS)));
       }
-      const a1h = analyzeTF(c1h), a4h = analyzeTF(c4h), a1d = analyzeTF(c1d);
-      const price = a1h.last;
+      // Ukazatele jen z uzavřených svíček (skóre se mění, až svíčka skončí); cena a stopy od živé ceny.
+      const a1h = analyzeTF(closedOnly(c1h)), a4h = analyzeTF(closedOnly(c4h)), a1d = analyzeTF(closedOnly(c1d));
+      const price = parseFloat(c1h[c1h.length - 1].close);
+      const basis = sym === 'XAU/USD' ? xauBasis() : null;
       // Váhy rostou s vyšším rámcem: 1H×1, 4H×1.5, 1D×2 (dělitel 4.5)
       const overall = Math.round((a1h.score + a4h.score * 1.5 + a1d.score * 2) / 4.5);
       const sig = overall >= 62 ? 'bull' : overall <= 38 ? 'bear' : 'neu';
@@ -1076,8 +1111,9 @@ async function scanOne(sym, prevScan, throttle) {
       log(`${short}: ✓ skóre ${overall} → ${sig.toUpperCase()}`, 'ok');
       let levels = null;
       if (!throttle) { try { levels = await fetchLevels(sym); } catch (e) { /* úrovně jsou jen doplněk */ } }
-      const d = { sym, price, a1h, a4h, a1d, overall, sig, atrV, stops, confluent, c1h, scoreDelta, src: srcName(sym),
-                  mode: scanMode, labels: M.labels, levels, ts: Date.now() };
+      const src = srcName(sym) + (basis ? ` → ceny brokera (${fmtBasis(basis.v)} b., ${basis.src})` : '');
+      const d = { sym, price, a1h, a4h, a1d, overall, sig, atrV, stops, confluent, c1h, scoreDelta, src,
+                  mode: scanMode, labels: M.labels, levels, ts: Date.now(), basis: basis ? basis.v : 0 };
       lastScan[sym] = d;
       const card = document.getElementById('lc-' + short);
       if (card) card.outerHTML = buildCard(d);
@@ -1225,7 +1261,8 @@ async function selI(el, sym, pip, contract) {
     const candles = await fetchCandlesAny(sym, '1h', 30);
     if (req !== selReq || ID.name !== sym) return; // mezitím vybrán jiný instrument
     const price = parseFloat(candles[candles.length - 1].close);
-    const atrV = atr(candles, Math.min(14, candles.length - 1));
+    const cc = closedOnly(candles);                       // ATR jen z uzavřených svíček (jako skener)
+    const atrV = atr(cc, Math.min(14, cc.length - 1));
     lastCalcData = { candles, price, atrV, sym };
     autoFilled = true;
     const stops = computeStops(candles, price, atrV, dir === 'long');
@@ -1233,7 +1270,7 @@ async function selI(el, sym, pip, contract) {
     document.getElementById('sl2').value = fmtP(stops.sl, sym);
     document.getElementById('tp2').value = fmtP(stops.tp, sym);
     document.getElementById('mATR').textContent = fmtP(atrV, sym);
-    document.getElementById('calcSrc').textContent = '● live cena';
+    document.getElementById('calcSrc').textContent = '● live cena' + (sym === 'XAU/USD' ? ` (Binance přepočtená na brokera, ${fmtBasis(xauBasis().v)} b.)` : '');
     setStopBasis(`SL dle: ${stops.slBasis} · TP dle: ${stops.tpBasis}`);
   } catch (e) {
     if (req !== selReq) return;
@@ -1355,12 +1392,17 @@ function calc() {
   chkLim();
 }
 
+// Denní ztráta = ČISTÝ výsledek dne (výhry se započítají), stejně jako karta "Dnes" a pravidlo −2 % dne.
+// Oprava 2026-12-01: dřív se sčítaly jen ztrátové obchody -> alarm "přestaň obchodovat" (ztráty 422 $ > limit 200 $)
+// a zároveň karta "Dnes −144 $, zbývá 56 $" – dvě různá čísla pro jedno pravidlo.
+function dayNet() {
+  const today = new Date().toDateString();
+  return journal.filter(j => new Date(j.ts).toDateString() === today).reduce((s, j) => s + (+j.pl || 0), 0) + dmanToday();
+}
 function dailyLoss() {
   const bal = Math.max(0, +document.getElementById('bal').value || 0);
   const dlim = Math.max(0.1, +document.getElementById('dlim').value || 2);
-  const today = new Date().toDateString();
-  const loss = journal.filter(j => new Date(j.ts).toDateString() === today && j.pl < 0).reduce((s, j) => s + Math.abs(j.pl), 0) + Math.max(0, -dmanToday());
-  return { loss, limit: bal * dlim / 100 };
+  return { loss: Math.max(0, -dayNet()), limit: bal * dlim / 100 };
 }
 // Denní stav: Journal (dnes uzavřené) + ručně zadaný výsledek z platformy (platí jen pro dnešní datum)
 function dmanToday() {
@@ -1370,9 +1412,7 @@ function saveDman() {
   try { localStorage.setItem('mtf_dman', JSON.stringify({ d: new Date().toDateString(), v: document.getElementById('dman').value })); } catch (e) { }
 }
 function dayStatus() {
-  const today = new Date().toDateString();
-  const jnet = journal.filter(j => new Date(j.ts).toDateString() === today).reduce((s, j) => s + (+j.pl || 0), 0);
-  const net = jnet + dmanToday();
+  const net = dayNet();
   const goal = Math.max(0, +(document.getElementById('dgoal') || {}).value || 0);
   const { limit } = dailyLoss();
   return { net, goal, limit, goalHit: goal > 0 && net >= goal, lossHit: limit > 0 && net <= -limit };
@@ -1388,7 +1428,7 @@ function dailyLimitHit() { const { loss, limit } = dailyLoss(); return limit > 0
 function chkLim() {
   const { loss, limit } = dailyLoss();
   const ab = document.getElementById('alertBox');
-  if (limit > 0 && loss >= limit) { ab.className = 'alert-box on'; ab.textContent = '⚠️ Denní limit ztráty dosažen! Ztráta dnes: $' + loss.toFixed(2) + ' / limit $' + limit.toFixed(2) + '. Přestaň obchodovat.'; }
+  if (limit > 0 && loss >= limit) { ab.className = 'alert-box on'; ab.textContent = '⚠️ Denní limit ztráty dosažen! Dnes čistě −$' + loss.toFixed(2) + ' / limit $' + limit.toFixed(2) + '. Přestaň obchodovat.'; }
   else ab.className = 'alert-box';
   const db = document.getElementById('dayBox'); if (db) db.innerHTML = dayBoxHtml();
 }
@@ -1475,6 +1515,7 @@ function renderPos() {
 }
 
 // Break-even: po zisku +1 R posunout SL na vstup ("ze zisku se nesmí stát ztráta")
+// Cena zlata z fetchBinance je od 2026-12-01 v cenách brokera, stejně jako vstup a SL zadané podle platformy.
 function beLevel(p) {
   const e = parseFloat(p.entry), s = parseFloat(p.sl);
   if (!isFinite(e) || !isFinite(s) || e === s) return null;
@@ -1970,6 +2011,14 @@ const GOLD = (() => {
   const fmt = (x, d = 2) => (x == null || !isFinite(x)) ? '–' : Number(x).toFixed(d);
   const S = {};
   let timer = null, tvInterval = '60', tvLoaded = false, tSide = 1, mode = 'robot';
+  // Rozdíl broker − Binance: automaticky z xauBasis() (měření PC), dokud ho uživatel nepřepíše; prázdné pole = zpět automaticky.
+  let basisManual = false;
+  function applyBasis() {
+    const el = $('t-basis'), src = $('t-basis-src');
+    if (!basisManual) { const xb = xauBasis(); el.value = xb.v.toFixed(2); if (src) src.textContent = `Automaticky: ${fmtBasis(xb.v)} b. (${xb.src}). Přepsáním nastavíš ručně.`; }
+    else if (src) src.textContent = 'Zadáno ručně – smaž pole a vrátí se automatický rozdíl.';
+    return +el.value || 0;
+  }
 
   async function j(url) { const r = await fetch(url); if (!r.ok) throw new Error(url.split('?')[0].split('/').pop() + ' ' + r.status); return r.json(); }
   const kl = (raw) => raw.map((k) => ({ t: k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5], tb: +k[9] }));
@@ -2090,9 +2139,11 @@ const GOLD = (() => {
       let pv = 0, vv = 0; today.forEach((x) => { pv += (x.h + x.l + x.c) / 3 * x.v; vv += x.v; });
       const vwap = vv ? pv / vv : null, vwDist = vwap ? price - vwap : null;
       const open = today.length ? today[0].o : price;
-      $('price').textContent = fmt(price);
+      // Výpočty v cenách Binance, zobrazené ceny + rozdíl na brokera (bz); vzdálenosti se nemění.
+      const bz = applyBasis();
+      $('price').textContent = fmt(price + bz);
       $('chg').innerHTML = `<span style="color:var(${price >= open ? '--g' : '--r'})">${price >= open ? '+' : ''}${fmt(price - open)} dnes</span>`;
-      $('upd').textContent = 'Binance XAUUSDT · ' + new Date().toLocaleTimeString('cs-CZ') + ' · obnova každých 20 s, když je detail otevřený';
+      $('upd').textContent = `Binance XAUUSDT přepočteno na brokera (${fmtBasis(bz)} b.) · ` + new Date().toLocaleTimeString('cs-CZ') + ' · obnova každých 20 s, když je detail otevřený';
 
       const dD = trend(d1.slice(0, -1)), dH4 = trend(h4.slice(0, -1)), dH1 = trend(h1c);
       $('d1').innerHTML = dirTxt(dD); $('h4').innerHTML = dirTxt(dH4); $('h1').innerHTML = dirTxt(dH1);
@@ -2103,7 +2154,7 @@ const GOLD = (() => {
       const inside = tdH <= yd.h && tdL >= yd.l, chop = inside && dD === 0;
       $('dayType').innerHTML = chop ? '<span class="g-badge warn">chop (uvnitř včerejška)</span>'
         : inside ? '<span class="g-badge">uvnitř včerejšího rozpětí</span>' : '<span class="g-badge">mimo včerejší rozpětí</span>';
-      $('vwap').textContent = fmt(vwap);
+      $('vwap').textContent = fmt(vwap != null ? vwap + bz : null);
       const far = vwap && A && Math.abs(vwDist) > 1.5 * A;
       $('vw-dist').innerHTML = `<span${far ? ' style="color:var(--a)"' : ''}>${vwDist >= 0 ? '+' : ''}${fmt(vwDist)} b. (${fmt(Math.abs(vwDist) / A, 1)} × ATR)${far ? ' – daleko' : ''}</span>`;
       $('atr').textContent = fmt(A);
@@ -2117,8 +2168,8 @@ const GOLD = (() => {
       const obsL = candL.length ? Math.min(...candL) : null, obsS = candS.length ? Math.max(...candS) : null;
       const roomL = obsL ? obsL - price : null, roomS = obsS ? price - obsS : null;
       const roomCol = (r) => r == null ? '--g' : r < 4 ? '--r' : r < 8 ? '--a' : '--g';
-      $('obs-l').textContent = obsL ? fmt(obsL) + (obsL === rl ? ' (reliéf)' : '') : 'žádná ve 120 h';
-      $('obs-s').textContent = obsS ? fmt(obsS) + (obsS === rs ? ' (reliéf)' : '') : 'žádná ve 120 h';
+      $('obs-l').textContent = obsL ? fmt(obsL + bz) + (obsL === rl ? ' (reliéf)' : '') : 'žádná ve 120 h';
+      $('obs-s').textContent = obsS ? fmt(obsS + bz) + (obsS === rs ? ' (reliéf)' : '') : 'žádná ve 120 h';
       $('room-l').innerHTML = `<span style="color:var(${roomCol(roomL)})">${roomL == null ? 'volno' : fmt(roomL) + ' b.'}</span>`;
       $('room-s').innerHTML = `<span style="color:var(${roomCol(roomS)})">${roomS == null ? 'volno' : fmt(roomS) + ' b.'}</span>`;
 
@@ -2129,13 +2180,13 @@ const GOLD = (() => {
       const lastHi = f5.hi.length ? m5c[f5.hi[f5.hi.length - 1]].h : null, lastLo = f5.lo.length ? m5c[f5.lo[f5.lo.length - 1]].l : null;
       const sw = lastHi && lastLo ? Math.abs(lastHi - lastLo) : null;
       const buy = last.h + spr, sell = last.l;
-      $('lv-buy').textContent = fmt(buy); $('lv-sell').textContent = fmt(sell);
-      $('swing').textContent = sw ? `${fmt(sw)} b. (${fmt(lastLo)} – ${fmt(lastHi)})` : '–';
+      $('lv-buy').textContent = fmt(buy + bz); $('lv-sell').textContent = fmt(sell + bz);
+      $('swing').textContent = sw ? `${fmt(sw)} b. (${fmt(lastLo + bz)} – ${fmt(lastHi + bz)})` : '–';
       const tgL = sw ? buy + 0.8 * sw : null, tgS = sw ? sell - 0.8 * sw : null;
-      $('tg-l').innerHTML = tgL ? fmt(tgL) + (obsL && tgL > obsL ? ' <span style="color:var(--a)">za překážkou</span>' : '') : '–';
-      $('tg-s').innerHTML = tgS ? fmt(tgS) + (obsS && tgS < obsS ? ' <span style="color:var(--a)">za překážkou</span>' : '') : '–';
+      $('tg-l').innerHTML = tgL ? fmt(tgL + bz) + (obsL && tgL > obsL ? ' <span style="color:var(--a)">za překážkou</span>' : '') : '–';
+      $('tg-s').innerHTML = tgS ? fmt(tgS + bz) + (obsS && tgS < obsS ? ' <span style="color:var(--a)">za překážkou</span>' : '') : '–';
 
-      const basisNow = +$('t-basis').value || 0;
+      const basisNow = bz;
       const levels = keyLevels(d1, h4, h1, now).concat(optLevels(opce, now));
       S.opce = optLevels(opce, now).length ? opce.tickers.XAU : null;
       gexChart(S.opce, price, basisNow);
@@ -2263,16 +2314,20 @@ const GOLD = (() => {
     $('t-robot').innerHTML = `📊 Návrh z gamy (${neg ? 'záporná – SL volnější, TP až na druhou úroveň' : 'kladná – TP na nejbližší úroveň, SL těsnější'}): TP ${fmt(tp + basis)}, SL ${fmt(slD)} b. <b>Neověřené pravidlo</b> – rozhoduješ ty.`;
     trade();
   }
+  // Objem DOLŮ na 0,01 lotu (oprava 2026-12-01: dřív se ukazoval zaokrouhlený nahoru, např. 0,0466 jako 0,05 = riziko
+  // o ~7 % nad limitem). Pod 0,01 lotu = obchod se na toto riziko nevejde (lots 0, minRisk = riziko nejmenšího objemu).
   function lotsNow() {
     const e = parseFloat($('t-entry').value), sl = parseFloat($('t-sl').value), dSl = (e - sl) * tSide;
     const a = acc(), riskUsd = a.bal * a.rp / 100;
-    return { e, sl, dSl, riskUsd, lots: dSl > 0 && riskUsd > 0 ? riskUsd / (dSl * 100) : null };
+    if (!(dSl > 0) || !(riskUsd > 0)) return { e, sl, dSl, riskUsd, lots: null };
+    const lots = Math.floor(riskUsd / (dSl * 100) / 0.01 + 1e-9) * 0.01;
+    return { e, sl, dSl, riskUsd, lots: lots >= 0.01 ? lots : 0, minRisk: 0.01 * 100 * dSl };
   }
   function trade() {
     const e = parseFloat($('t-entry').value), tp = parseFloat($('t-tp').value), sl = parseFloat($('t-sl').value);
     const basis = +$('t-basis').value || 0, side = tSide, a = acc();
     $('acc').textContent = `Účet ${a.bal.toLocaleString('cs-CZ')} $, riziko ${a.rp} % = ${fmt(a.bal * a.rp / 100, 0)} $ na obchod (mění se v Kalkulátoru, platí pro celou aplikaci).`;
-    try { localStorage.setItem('mtf_gold_trade', JSON.stringify({ ...Object.fromEntries(TR.map((k) => [k, $(k).value])), side, filled: $('t-filled').checked, mode })); } catch (x) {}
+    try { localStorage.setItem('mtf_gold_trade', JSON.stringify({ ...Object.fromEntries(TR.map((k) => [k, $(k).value])), side, filled: $('t-filled').checked, mode, basisManual })); } catch (x) {}
     const warn = [];
     if (!isFinite(e)) { ['t-dist', 't-rr', 't-lot', 't-usd', 't-now'].forEach((k) => ($(k).textContent = '–')); $('t-warn').innerHTML = ''; return; }
     const dTp = isFinite(tp) ? (tp - e) * side : null, dSl = isFinite(sl) ? (e - sl) * side : null;
@@ -2283,8 +2338,8 @@ const GOLD = (() => {
     const rr = dTp > 0 && dSl > 0 ? dTp / dSl : null;
     $('t-rr').innerHTML = rr ? `<span style="color:var(${rr >= 2 ? '--g' : rr >= 1 ? '--a' : '--r'})">1 : ${fmt(rr, 2)}</span>` : '–';
     if (rr && rr < 1) warn.push('zisk menší než riziko (pod 1 : 1)');
-    const { lots } = lotsNow();
-    $('t-lot').textContent = lots ? fmt(lots, 2) + ' lotu' : '–';
+    const { lots, minRisk } = lotsNow();
+    $('t-lot').innerHTML = lots ? fmt(lots, 2) + ' lotu' : lots === 0 ? `<span style="color:var(--r)">neobchodovat – i 0,01 lotu = ${fmt(minRisk, 0)} $</span>` : '–';
     $('t-usd').innerHTML = lots ? `<span style="color:var(--g)">+${fmt(dTp * lots * 100)} $</span> / <span style="color:var(--r)">−${fmt(dSl * lots * 100)} $</span>` : '–';
     if (S.price != null) {
       const px = S.price + basis, pts = (px - e) * side, filled = $('t-filled').checked;
@@ -2309,9 +2364,10 @@ const GOLD = (() => {
   }
   function addToPositions() {
     const tp = parseFloat($('t-tp').value), { e, sl, dSl, riskUsd, lots } = lotsNow();
+    if (lots === 0) { alert('Na toto riziko se obchod nevejde: i nejmenší objem 0,01 lotu by riskoval víc. Zmenši stop, nebo neobchoduj.'); return; }
     if (!isFinite(e) || !(dSl > 0) || !lots) { alert('Vyplň vstup a SL na správné straně (a zůstatek v Kalkulátoru).'); return; }
     if (typeof dailyLimitHit === 'function' && dailyLimitHit() && !confirm('Denní limit ztráty je dosažený. Opravdu přidat další pozici?')) return;
-    const L = Math.floor(lots * 100) / 100;
+    const L = Math.round(lots * 100) / 100;               // lotsNow už zaokrouhlil dolů na 0,01
     const dTp = isFinite(tp) ? (tp - e) * tSide : 0;
     positions.push({ id: Date.now(), name: 'XAU/USD', dir: tSide > 0 ? 'long' : 'short', lots: L, entry: e, sl, tp: isFinite(tp) ? tp : null,
       risk: L * dSl * 100, profit: L * dTp * 100, rr: dTp > 0 ? dTp / dSl : null });
@@ -2333,7 +2389,11 @@ const GOLD = (() => {
   }
 
   function init() {
-    try { const s = JSON.parse(localStorage.getItem('mtf_gold_trade') || '{}'); TR.forEach((k) => { if (s[k] != null) $(k).value = s[k]; }); if (s.side) tSide = s.side; $('t-filled').checked = !!s.filled; if (s.mode) mode = s.mode; } catch (e) {}
+    try { const s = JSON.parse(localStorage.getItem('mtf_gold_trade') || '{}'); TR.forEach((k) => { if (s[k] != null) $(k).value = s[k]; }); if (s.side) tSide = s.side; $('t-filled').checked = !!s.filled; if (s.mode) mode = s.mode; basisManual = s.basisManual === true; } catch (e) {}
+    applyBasis();                                // dřívější uložená 0 (bez příznaku ručního zadání) -> automatický rozdíl
+    // při psaní "-" je hodnota pole chvíli prázdná -> ručně až po zadání čísla, zpět automaticky až po opuštění prázdného pole
+    $('t-basis').addEventListener('input', () => { if ($('t-basis').value.trim() !== '') { basisManual = true; applyBasis(); } });
+    $('t-basis').addEventListener('change', () => { if ($('t-basis').value.trim() === '') { basisManual = false; applyBasis(); trade(); robotFill(); } });
     $('t-long').onclick = () => { setMode('hand'); setSide(1); }; $('t-short').onclick = () => { setMode('hand'); setSide(-1); };
     $('m-robot').onclick = () => setMode('robot'); $('m-hand').onclick = () => setMode('hand');
     $('t-gex').onclick = gexSuggest;
