@@ -308,6 +308,10 @@ ul.g-check li{padding:2px 0;}
   <ul class="g-check" id="g-v-list"></ul>
   <div id="g-scan" style="font-size:11px;margin-top:4px;"></div>
 </div>
+<div class="card"><div class="sl">Náš kontext (jako panel v TradingView)</div>
+  <div id="g-ctx" style="font-size:12px;color:var(--t2);">počítám…</div>
+  <div class="g-note">Stejných 8 pravidel jako náš indikátor „Naše struktura“ v TradingView. Kanály jsou regrese z uzavřených svíček: D1 60, H4 100, H1 72. Poloha −1 znamená dolní hranu kanálu, 0 střed, +1 horní hranu. Je to <b>jen popis, ne signál</b>: pravidla zatím nejsou otestovaná. Data jsou z Binance, TradingView bere OANDA, proto se čísla mohou trochu lišit.</div>
+</div>
 
 <div class="card g-trade">
   <div class="sl">Můj obchod – vstup, TP, SL</div>
@@ -812,6 +816,56 @@ function prevSrvDay(H1, nowMs) {
   if (!before.length) return null;
   const ps = srvDayStart(before[before.length - 1].t), X = before.filter(c => c.t >= ps);
   return X.length >= 6 ? { h: Math.max(...X.map(c => c.h)), l: Math.min(...X.map(c => c.l)) } : null;
+}
+// ─── Náš kontext (2026-12-06): stejných 8 pravidel jako panel indikátoru „Naše struktura“ v TradingView
+// (robot repo tradingview/nase_struktura.pine). Jen popis – pravidla zatím nejsou otestovaná jako signál.
+// Vstup: uzavřené svíčky {t,o,h,l,c} (d1, h4, h1, m5), cena, VWAP dne, open dne brokera, now, makro (ForexFactory).
+const CTX_FOMC = '2026-01-28,2026-03-18,2026-04-29,2026-06-17,2026-07-29,2026-09-16,2026-10-28,2026-12-09,2027-01-27,2027-03-17,2027-04-28,2027-06-09,2027-07-28,2027-09-15,2027-10-27,2027-12-08';
+const CTX_CPI = '2026-12-10';   // doplňuje se i z makra (High + „CPI“ v názvu)
+function ctxReg(bars, len) {
+  if (!bars || bars.length < len) return null;
+  const c = bars.slice(-len).map(x => x.c), n = len;
+  let sx = 0, sy = 0, sxx = 0, sxy = 0;
+  c.forEach((y, i) => { sx += i; sy += y; sxx += i * i; sxy += i * y; });
+  const b = (n * sxy - sx * sy) / (n * sxx - sx * sx), a = (sy - b * sx) / n;
+  let ss = 0; c.forEach((y, i) => { const r = y - (a + b * i); ss += r * r; });
+  return { up: b > 0, slope: b, mid: a + b * n, dev: Math.sqrt(ss / n) };   // mid = přímka prodloužená o 1 svíčku (≈ teď)
+}
+function ctxNfpDay(y, m) {   // první pátek; 1. 1. -> o týden později, 4. 7. (nebo 3. 7. při sobotním 4. 7.) -> čtvrtek předem
+  const f = 1 + (5 - new Date(Date.UTC(y, m - 1, 1)).getUTCDay() + 7) % 7;
+  if (m === 1 && f === 1) return 8;
+  if (m === 7 && (f === 4 || (f === 3 && new Date(Date.UTC(y, 6, 4)).getUTCDay() === 6))) return f - 1;
+  return f;
+}
+function ctxSrvDays(h1) {   // denní svíčky brokera (Athény) z hodinových; jen dny s aspoň 6 h
+  const out = [];
+  h1.forEach(x => { const t = srvDayStart(x.t), z = out[out.length - 1];
+    if (z && z.t === t) { z.h = Math.max(z.h, x.h); z.l = Math.min(z.l, x.l); z.c = x.c; z.n++; } else out.push({ t, o: x.o, h: x.h, l: x.l, c: x.c, n: 1 }); });
+  return out.filter(d => d.n >= 6);
+}
+function ourCtx({ d1, h4, h1, m5, price, vwap, open, now, macro }) {
+  const D = ctxReg(d1, 60), H4 = ctxReg(h4, 100), H1 = ctxReg(h1, 72);
+  const sd0 = srvDayStart(now), days = ctxSrvDays(h1.filter(x => x.t < sd0));
+  const y1 = days[days.length - 1], y2 = days[days.length - 2];
+  const chop = !!(y1 && y2) && open >= y1.l && open <= y1.h && Math.sign(y1.c - y1.o) * Math.sign(y2.c - y2.o) < 0;
+  const dNY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(now));
+  const [yy, mm, dd] = dNY.split('-').map(Number);
+  const cpiMacro = (macro || []).some(e => e.impact === 'High' && /CPI/i.test(e.title || '') && new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(Date.parse(e.t))) === dNY);
+  const news = CTX_FOMC.includes(dNY) ? 'FOMC' : dd === ctxNfpDay(yy, mm) ? 'NFP' : (CTX_CPI.includes(dNY) || cpiMacro) ? 'CPI' : '';
+  const rej = (b, s) => { if (!b) return false; const r = b.h - b.l; return r > 0 && (s > 0 ? b.l < b.o && b.c >= b.l + 2 / 3 * r : b.h > b.o && b.c <= b.h - 2 / 3 * r); };
+  const m5l = m5[m5.length - 1], h1l = h1[h1.length - 1], aboveVw = vwap != null && price > vwap;
+  const R = [
+    ['Kanál D1', D && D.up, D && !D.up, D ? `${D.slope >= 0 ? '+' : ''}${D.slope.toFixed(1)} b./den` : 'málo dat'],
+    ['Sklon H4', H4 && H4.up, H4 && !H4.up, H4 ? `${H4.slope >= 0 ? '+' : ''}${H4.slope.toFixed(2)} b./4 h` : 'málo dat'],
+    ['Kanál H1', H1 && H1.up, H1 && !H1.up, H1 ? `${H1.slope >= 0 ? '+' : ''}${H1.slope.toFixed(2)} b./h` : 'málo dat'],
+    ['VWAP', aboveVw, vwap != null && !aboveVw, vwap == null ? '–' : aboveVw ? 'nad' : 'pod'],
+    ['D1 není chop', !chop, !chop, chop ? 'chop' : ''],
+    ['Bez velké zprávy', !news, !news, news],
+    ['Odmítnutí M5', rej(m5l, 1), rej(m5l, -1), ''],
+    ['Odmítnutí H1', rej(h1l, 1), rej(h1l, -1), ''],
+  ].map(r => [r[0], !!r[1], !!r[2], r[3]]);
+  const pos = (ch) => ch && ch.dev > 0 ? (price - ch.mid) / (2 * ch.dev) : null;   // −1 = dolní hrana, +1 = horní (šířka 2 × odchylka)
+  return { rows: R, nL: R.filter(r => r[1]).length, nS: R.filter(r => r[2]).length, ch: { D1: D, H4, H1 }, pos: { D1: pos(D), H4: pos(H4), H1: pos(H1) }, news, chop };
 }
 // Obchodní čas zlata u brokera (D, 2026-12-01): Binance XAUUSDT jede i o víkendu a v denní přestávce, broker ne
 // (pátek 17:00 – neděle 18:00 a denně 17–18 h času New Yorku). Ty svíčky křivily ATR, EMA a pondělní úrovně.
@@ -2334,6 +2388,18 @@ const GOLD = (() => {
     svg += mark(x.call_wall, '#3b82f6', 'call wall') + mark(x.put_wall, '#db2777', 'put wall') + mark(x.gex_flip, '#BA7517', 'flip') + mark(price, '#d4a017', 'cena');
     box.innerHTML = svg + '</svg>';
   }
+  function ctxCard(c) {
+    const cell = (ok) => `<td style="text-align:center;padding:3px 0;border-radius:6px;font-weight:700;background:var(${ok ? '--gl' : '--rl'});color:var(${ok ? '--glt' : '--rlt'})">${ok ? '✓' : '✗'}</td>`;
+    const posTxt = (p) => p == null ? '' : ` · poloha ${p >= 0 ? '+' : ''}${p.toFixed(2)}` + (p > 1 ? ' (nad kanálem)' : p < -1 ? ' (pod kanálem)' : '');
+    const info = (r) => {
+      const k = r[0] === 'Kanál D1' ? 'D1' : r[0] === 'Sklon H4' ? 'H4' : r[0] === 'Kanál H1' ? 'H1' : null;
+      return escHtml(r[3] || '') + (k ? posTxt(c.pos[k]) : '');
+    };
+    $('ctx').innerHTML = `<table style="width:100%;border-collapse:separate;border-spacing:3px;font-size:12px;color:var(--t1)">`
+      + `<tr style="color:var(--t2);font-size:11px"><td></td><td style="text-align:center;width:52px">LONG</td><td style="text-align:center;width:52px">SHORT</td></tr>`
+      + c.rows.map((r) => `<tr><td>${escHtml(r[0])}<div style="font-size:10px;color:var(--t2)">${info(r)}</div></td>${cell(r[1])}${cell(r[2])}</tr>`).join('')
+      + `<tr style="font-weight:700"><td>Splněno z 8</td><td style="text-align:center">${c.nL}</td><td style="text-align:center">${c.nS}</td></tr></table>`;
+  }
   const dirTxt = (d) => d > 0 ? '<span class="g-badge up">nahoru</span>' : d < 0 ? '<span class="g-badge down">dolů</span>' : '<span class="g-badge warn">do strany</span>';
   const acc = () => ({ bal: +document.getElementById('bal').value || 0, rp: +document.getElementById('rp').value || 0 });
 
@@ -2451,6 +2517,8 @@ const GOLD = (() => {
       if (side !== 0 && bad === 0) { vEl.className = 'g-verdict g-ok'; $('v-title').textContent = dir + ' – podmínky splněny'; }
       else if (side !== 0 && bad === 1) { vEl.className = 'g-verdict g-mid'; $('v-title').textContent = dir + ' – pozor, 1 podmínka chybí'; }
       else { vEl.className = 'g-verdict g-no'; $('v-title').textContent = 'Nevstupovat – čekat'; }
+      try { ctxCard(ourCtx({ d1: d1.slice(0, -1), h4: h4.slice(0, -1), h1: h1c, m5: m5c, price, vwap, open, now, macro: data.macro })); }
+      catch (e) { $('ctx').textContent = 'Kontext nejde spočítat (' + String(e.message).slice(0, 60) + ')'; }
       Object.assign(S, { ts: now, price, buy, sell, sw, obsL, obsS, roomL, roomS, vwap, atr: A, vSide, dH1, levels,
         vSideDir: side, bad, fails: checks.filter((c) => !c[0]).map((c) => c[1]), m5Hi: lastHi, m5Lo: lastLo });
       scanNote();
