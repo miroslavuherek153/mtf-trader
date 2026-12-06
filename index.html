@@ -130,6 +130,21 @@ display:flex;background:var(--bg1);flex-shrink:0;
 .lv-near{color:var(--t1);font-weight:700;}
 .lv-px{color:var(--a);font-weight:700;border-top:1px dashed var(--t3);border-bottom:1px dashed var(--t3);margin:2px 0;}
 .lv-d{color:var(--t3);font-weight:400;margin-left:4px;}
+.pg-box{margin-top:9px;background:var(--bg2);border-radius:12px;padding:9px 10px 8px;}
+.pg-now{font-size:13px;margin-bottom:7px;font-variant-numeric:tabular-nums;}
+.pg-bar{position:relative;height:12px;border-radius:6px;margin:0 2px;}
+.pg-zr,.pg-zg{position:absolute;top:0;bottom:0;}
+.pg-zr{left:0;background:var(--rl);border-radius:6px 0 0 6px;}
+.pg-zg{right:0;background:var(--gl);border-radius:0 6px 6px 0;}
+.pg-fill{position:absolute;top:3px;height:6px;border-radius:3px;opacity:.85;}
+.pg-tick{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;background:var(--t2);}
+.pg-be{background:none;border-left:2px dotted var(--glt);}
+.pg-mark{position:absolute;top:-2px;width:16px;height:16px;margin-left:-8px;border-radius:50%;background:var(--bg1);border:3px solid;box-shadow:0 1px 3px rgba(0,0,0,.25);box-sizing:border-box;}
+.pg-lbl{display:grid;grid-template-columns:1fr 1fr 1fr;font-size:10px;color:var(--t2);margin-top:7px;line-height:1.35;font-variant-numeric:tabular-nums;}
+.pg-mm{font-size:10.5px;color:var(--t2);margin-top:5px;}
+.pg-chart{margin-top:8px;}
+.pg-svg{width:100%;height:auto;display:block;}
+.pg-wait{font-size:10.5px;color:var(--t3);padding:6px 0;}
 .be-line{margin-top:7px;font-size:11px;color:var(--t2);background:var(--bg2);border-radius:8px;padding:5px 8px;}
 .lv-warn{color:var(--alt);background:var(--al);border-radius:7px;padding:4px 6px;margin-top:5px;}
 .sm-t{width:100%;border-collapse:collapse;font-size:12px;}
@@ -1596,8 +1611,60 @@ function renderPos() {
       <span style="color:var(--r);">-$${p.risk.toFixed(2)}</span>
       ${p.profit > 0 ? `<span style="color:var(--g);">+$${p.profit.toFixed(2)}</span>` : ''}
       ${p.rr > 0 ? `<span>R:R 1:${p.rr.toFixed(2)}</span>` : ''}
-    </div>${p.snap ? `<div style="font-size:10px;color:var(--t2);margin-top:4px;">Skener při vstupu: ${escHtml(snapTxt(p.snap))}</div>` : ''}${beLine(p)}</div>`).join('');
-  posLive();
+    </div>${progBox(p)}${p.snap ? `<div style="font-size:10px;color:var(--t2);margin-top:4px;">Skener při vstupu: ${escHtml(snapTxt(p.snap))}</div>` : ''}${beLine(p)}</div>`).join('');
+  posLive(true);
+}
+
+// ─── PRŮBĚH OBCHODU GRAFICKY (2026-12-06, přání uživatele "průběh obchodu není vidět") ─────────
+// Pruh stop → vstup → cíl s ukazatelem aktuální ceny (v R a $) + mini graf ceny od vstupu se zónami ztráty/zisku.
+// Cena: Binance (krypto, zlato v cenách brokera) každých 30 s; ostatní přes Twelve Data jen jednou za 5 min (limit API).
+function posGeom(p) {
+  const e = parseFloat(p.entry), s = parseFloat(p.sl), t = parseFloat(p.tp), dir = p.dir === 'long' ? 1 : -1;
+  if (!isFinite(e) || !isFinite(s) || e === s) return null;
+  const risk = Math.abs(e - s), rT = isFinite(t) && (t - e) * dir > 0 ? (t - e) * dir / risk : null;
+  return { e, s, t: rT ? t : null, dir, risk, rT, rTop: rT || 2, toR: px => (px - e) * dir / risk, toPx: r => e + dir * r * risk };
+}
+function progBox(p) {
+  return posGeom(p) ? `<div class="pg-box" id="pg-${p.id}">${progBar(p, null, null)}<div class="pg-chart"><div class="pg-wait">načítám průběh ceny…</div></div></div>` : '';
+}
+function progBar(p, px, ex) {
+  const g = posGeom(p), span = g.rTop + 1, x = r => Math.max(0, Math.min(100, (r + 1) / span * 100));
+  const r = px === null ? null : g.toR(px), usd = r === null ? null : r * p.risk;
+  const col = r === null ? 'var(--t2)' : r >= 0 ? 'var(--g)' : 'var(--r)';
+  const fill = r === null ? '' : `<div class="pg-fill" style="left:${Math.min(x(0), x(r))}%;width:${Math.abs(x(r) - x(0))}%;background:${col};"></div>`;
+  const be = g.rTop > 1 ? `<div class="pg-tick pg-be" style="left:${x(1)}%;" title="+1 R = posun SL na vstup"></div>` : '';
+  const mark = r === null ? '' : `<div class="pg-mark" style="left:${x(r)}%;border-color:${col};"></div>`;
+  const now = r === null ? '<span style="color:var(--t3);">cena se načítá…</span>'
+    : `<b style="color:${col};">${r >= 0 ? '+' : ''}${r.toFixed(2)} R · ${usd >= 0 ? '+' : '−'}$${Math.abs(usd).toFixed(2)}</b><span style="color:var(--t2);"> · teď ${fmtP(px, p.name)}</span>`;
+  const mm = ex ? `<div class="pg-mm">nejlépe <b style="color:var(--g);">${ex.best >= 0 ? '+' : ''}${ex.best.toFixed(2)} R</b> · nejhůř <b style="color:var(--r);">${ex.worst.toFixed(2)} R</b> · v obchodu ${ex.dur}</div>` : '';
+  return `<div class="pg-now">${now}</div>
+    <div class="pg-bar"><div class="pg-zr" style="width:${x(0)}%;"></div><div class="pg-zg" style="left:${x(0)}%;"></div>${fill}<div class="pg-tick pg-en" style="left:${x(0)}%;"></div>${be}${mark}</div>
+    <div class="pg-lbl"><span>Stop ${fmtP(g.s, p.name)}<br><b>−1 R</b></span><span style="text-align:center;">Vstup<br>${fmtP(g.e, p.name)}</span><span style="text-align:right;">${g.t !== null ? 'Cíl ' + fmtP(g.t, p.name) : 'bez cíle (+2 R)'}<br><b>+${g.rTop.toFixed(2)} R</b></span></div>${mm}`;
+}
+function progChart(p, cs) {
+  const g = posGeom(p), W = 320, H = 120, L = 4, R = 40;
+  const hi = cs.map(c => +c.high), lo = cs.map(c => +c.low), cl = cs.map(c => +c.close);
+  const lv = [g.s, g.toPx(g.rTop), g.e, ...hi, ...lo];
+  let ymax = Math.max(...lv), ymin = Math.min(...lv); const pad = (ymax - ymin) * 0.06 || 1; ymax += pad; ymin -= pad;
+  const Y = v => +((ymax - v) / (ymax - ymin) * H).toFixed(1), X = i => +(L + (cs.length < 2 ? 0 : i / (cs.length - 1)) * (W - L - R)).toFixed(1);
+  const zone = (a, b, c) => `<rect x="0" y="${Math.min(Y(a), Y(b))}" width="${W - R}" height="${Math.abs(Y(a) - Y(b))}" fill="${c}" opacity=".6"/>`;
+  const line = (v, c, d, t) => `<line x1="0" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${c}" stroke-width="1.2" vector-effect="non-scaling-stroke" ${d ? `stroke-dasharray="${d}"` : ''}/><text x="${W - R + 3}" y="${Y(v) + 3.5}" font-size="10" fill="${c}">${t}</text>`;
+  const path = cl.map((v, i) => `${i ? 'L' : 'M'}${X(i)},${Y(v)}`).join(''), last = cl[cl.length - 1], lc = g.toR(last) >= 0 ? 'var(--g)' : 'var(--r)';
+  const band = cs.length > 1 ? `<path d="${hi.map((v, i) => `${i ? 'L' : 'M'}${X(i)},${Y(v)}`).join('')}${lo.map((v, i) => `L${X(lo.length - 1 - i)},${Y(lo[lo.length - 1 - i])}`).join('')}Z" fill="var(--t3)" opacity=".2"/>` : '';
+  return `<svg viewBox="0 0 ${W} ${H}" class="pg-svg" role="img" aria-label="Průběh ceny od vstupu">
+    ${zone(g.e, g.s, 'var(--rl)')}${zone(g.e, g.toPx(g.rTop), 'var(--gl)')}${band}
+    ${line(g.s, 'var(--r)', '4 3', 'SL')}${line(g.toPx(g.rTop), 'var(--g)', g.t !== null ? '4 3' : '1 3', g.t !== null ? 'TP' : '+2R')}${g.rTop > 1 ? line(g.toPx(1), 'var(--glt)', '1 3', '+1R') : ''}${line(g.e, 'var(--t2)', '', 'Vstup')}
+    <path d="${path}" fill="none" stroke="${lc}" stroke-width="1.8" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+    <circle cx="${X(cl.length - 1)}" cy="${Y(last)}" r="3.2" fill="${lc}"/></svg>`;
+}
+const _pgLast = {};
+function pgIv(ageMs) {
+  const m = ageMs / 6e4;
+  return m <= 360 ? ['1min', 1] : m <= 2400 ? ['5min', 5] : m <= 7200 ? ['15min', 15] : m <= 28800 ? ['1h', 60] : ['4h', 240];
+}
+function pgDur(ms) {
+  const m = Math.max(0, Math.round(ms / 6e4));
+  return m < 60 ? `${m} min` : m < 2880 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.floor(m / 1440)} d ${Math.floor(m % 1440 / 60)} h`;
 }
 
 // Break-even: po zisku +1 R posunout SL na vstup ("ze zisku se nesmí stát ztráta")
@@ -1612,20 +1679,34 @@ function beLine(p) {
   if (b === null) return '';
   return `<div class="be-line" id="be-${p.id}">🛡️ Při ceně <b>${fmtP(b, p.name)}</b> (+1 R) posuň SL na vstup ${p.entry}${isBinanceSym(p.name) ? ' · <span class="be-live">kontroluji cenu…</span>' : ''}</div>`;
 }
-async function posLive() {
+async function posLive(force) {
   for (const p of positions) {
-    if (!isBinanceSym(p.name) || beLevel(p) === null) continue;
+    const g = posGeom(p);
+    if (!g) continue;
+    const bn = isBinanceSym(p.name), now = Date.now();
+    if (!bn && !force && now - (_pgLast[p.id] || 0) < 5 * 6e4) continue;     // Twelve Data šetříme
+    if (!bn && !API_KEY) continue;
+    _pgLast[p.id] = now;
     try {
-      const k = await fetchBinance(p.name, '1min', 1);
-      const px = +k[k.length - 1].close, e = parseFloat(p.entry), s = parseFloat(p.sl);
-      const r = (p.dir === 'long' ? px - e : e - px) / Math.abs(e - s);
-      const el = document.querySelector(`#be-${p.id} .be-live`);
-      if (!el) continue;
-      el.innerHTML = r >= 1 ? `<span style="color:var(--g);font-weight:700;">✅ teď ${fmtP(px, p.name)} = +${r.toFixed(1)} R – posuň SL na vstup!</span>`
+      const age = now - p.id, [iv, ivMin] = pgIv(age), n = Math.min(500, Math.ceil(age / (ivMin * 6e4)) + 3);
+      let cs = await fetchCandlesAny(p.name, iv, Math.max(n, 2));
+      cs = cs.slice().sort((a, b) => new Date(a.datetime) - new Date(b.datetime));
+      const since = cs.filter(c => new Date(c.datetime).getTime() >= p.id - ivMin * 6e4);
+      const use = since.length ? since : cs.slice(-1), px = +use[use.length - 1].close;
+      const rs = use.flatMap(c => [g.toR(+c.high), g.toR(+c.low)]);
+      const ex = { best: Math.max(...rs), worst: Math.min(...rs), dur: pgDur(age) };
+      const box = document.getElementById('pg-' + p.id);
+      if (box) box.innerHTML = progBar(p, px, ex) + `<div class="pg-chart">${progChart(p, use)}</div>`;
+      const r = g.toR(px), el = document.querySelector(`#be-${p.id} .be-live`);
+      if (el) el.innerHTML = r >= 1 ? `<span style="color:var(--g);font-weight:700;">✅ teď ${fmtP(px, p.name)} = +${r.toFixed(1)} R – posuň SL na vstup!</span>`
         : `teď ${fmtP(px, p.name)} = ${r >= 0 ? '+' : ''}${r.toFixed(2)} R`;
-    } catch (e) { /* bez ceny jen statická úroveň */ }
+    } catch (e) {
+      const w = document.querySelector(`#pg-${p.id} .pg-wait`);
+      if (w) w.textContent = 'Průběh ceny teď nejde načíst (' + e.message + ').';
+    }
   }
 }
+setInterval(() => { if (!document.hidden && positions.length && document.getElementById('tp-pos').classList.contains('on')) posLive(false); }, 30000);
 
 function renderJnl() {
   const n = journal.length, wins = journal.filter(j => j.pl > 0).length;
