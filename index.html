@@ -286,7 +286,8 @@ ul.g-check li{padding:2px 0;}
 <details class="card" style="margin-top:4px;"><summary style="font-size:12px;color:var(--t2);cursor:pointer;">Co víme z testů (signály berte jako informaci)</summary>
 <div style="font-size:11px;color:var(--t2);line-height:1.5;margin-top:6px;">
 • <b>Režim Scalp minuty je v testu ztrátový:</b> kód karty beze změny na minutových datech zlata u brokera 2018–9/2025 dal 95 426 vstupů, průměr −0,24 R na obchod (každý rok i každá hodina v minusu), horší než náhodná minuta téhož dne. Varování H1, VWAP a malý prostor výsledek nezlepšila (test 1. 12. 2026).<br>
-• <b>Skóre v režimech Swing a Scalp hodiny zatím otestované není.</b> Dřívější test „MTF“ (−0,01 až −0,4 R na obchod) byl na jiném pravidle (Elderova trojitá obrazovka), ne na tomhle skóre.<br>
+• <b>Režim Swing: v historickém testu nebyla prokázána obchodní výhoda.</b> Kód karty beze změny na datech brokera (1H/4H/1D): na zlatě výsledek záporný (průměr −0,28 R na obchod), na BTC/ETH přibližně nulový; shoda rámců (MTF ✓), ADX ani síla skóre nic nezměnily (test 8. 12. 2026, posudek oponenta 11. 12. 2026). Skóre slouží jen jako popis trendu, ne jako ověřený obchodní signál.<br>
+• <b>Režim Scalp hodiny zatím otestovaný není.</b> Dřívější test „MTF“ (−0,01 až −0,4 R na obchod) byl na jiném pravidle (Elderova trojitá obrazovka), ne na tomhle skóre.<br>
 • Filtr podle toku objednávek z Binance ho nezlepšil (BTC/ETH 2020–23).<br>
 • „Sniper“ s cílem 0,5× ATR a stopem 1× ATR potřebuje přes 67 % úspěšných obchodů; podobný test malých cílů na zlatě dal 56 % proti potřebným 77 %.<br>
 • Skalpování na 1–5 minut na zlatě (vstupy podle linií, malý stop) dalo po spreadu kolem −0,45 R na obchod – spread je proti malému cíli velký.<br>
@@ -717,10 +718,15 @@ let autoTimer = null;
 // na minutových datech zlata u brokera 2018-01 až 2025-09, 95 426 vstupů, průměr −0,237 R, horší než náhodná minuta téhož dne.
 // Proto v tomto režimu signál jen jako informace (ne doporučení ke vstupu) a varování bez „nevstupovat“ (se souhlasem uživatele).
 const MIN_LOSS = 'v testu ztrátový (−0,24 R na obchod)';
+// Režim Swing v testu A 8. 12. 2026 (robot repo research/pro_oponenta/MTF_SKENER_VYSLEDEK.md): zlato Ø −0,28 R, BTC/ETH ≈ 0,
+// placebo ani žádná brána neprošly. Znění podle posudku oponenta 11. 12. 2026 (MTF_SKENER_POSUDEK_OPONENTA.txt), se souhlasem uživatele.
+const SWING_NOTE = 'výhoda v testu neprokázána';
+const SWING_TXT = 'Swing: V historickém testu nebyla prokázána obchodní výhoda. Na zlatě byl výsledek záporný, na BTC/ETH přibližně nulový. Skóre slouží pouze jako popis trendu, nikoli jako ověřený obchodní signál.';
+const SWING_TESTED = ['XAU/USD', 'BTC/USD', 'ETH/USD'];
 function modeHintTxt(m) {
   return m === 'min'
     ? 'Obchody na 1–2 minuty: směr z 1m/5m/15m, stop podle 1m. Signál tohoto režimu je ' + MIN_LOSS + ' – jen informace, ne pokyn ke vstupu.'
-    : m === 'hod' ? 'Obchody na 1–2 hodiny: směr z 15m/1H/4H, stop podle 15m.' : 'Obchody na hodiny až dny: směr z 1H/4H/1D, stop podle 1H.';
+    : m === 'hod' ? 'Obchody na 1–2 hodiny: směr z 15m/1H/4H, stop podle 15m. Zatím netestováno.' : 'Obchody na hodiny až dny: směr z 1H/4H/1D, stop podle 1H. ' + SWING_TXT;
 }
 function setMode(m) {
   if (scanning || !MODES[m]) return;
@@ -1263,18 +1269,18 @@ function renderSummary() {
     .sort((a, b) => Math.abs(b.overall - 50) - Math.abs(a.overall - 50));
   if (!rows.length) { box.innerHTML = ''; return; }
   const arrow = t => t === 'bull' ? '<span class="sm-up">▲</span>' : t === 'bear' ? '<span class="sm-dn">▼</span>' : '<span class="sm-n">→</span>';
-  const isMin = rows[0].mode === 'min';
-  // Režim minut: směr skóre jen šedě jako informace (v testu ztrátový), ne LONG/SHORT
-  const sigTxt = d => isMin ? `<span class="sm-n">${d.sig === 'bull' ? 'nahoru' : d.sig === 'bear' ? 'dolů' : '–'}</span>`
+  const isMin = rows[0].mode === 'min', isSw = (rows[0].mode || 'swing') === 'swing', isInfo = isMin || isSw;
+  // Režim minut (v testu ztrátový) a Swing (výhoda v testu neprokázána): směr skóre jen šedě jako informace, ne LONG/SHORT
+  const sigTxt = d => isInfo ? `<span class="sm-n">${d.sig === 'bull' ? 'nahoru' : d.sig === 'bear' ? 'dolů' : '–'}</span>`
     : d.sig === 'bull' ? '<span class="sm-up">LONG</span>' : d.sig === 'bear' ? '<span class="sm-dn">SHORT</span>' : '<span class="sm-n">čekat</span>';
   const L = rows[0].labels || ['1H', '4H', '1D'];
   box.innerHTML = `<div class="card sm-card"><div class="sl" style="margin-bottom:6px;">Přehled · ${MODES[rows[0].mode || 'swing'].name} · ${new Date().toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</div>
-  <table class="sm-t"><thead><tr><th>Instrument</th><th>Cena</th><th>${L[2]}</th><th>${L[1]}</th><th>${L[0]}</th><th>Skóre</th><th>${isMin ? 'Směr' : 'Signál'}</th></tr></thead><tbody>
+  <table class="sm-t"><thead><tr><th>Instrument</th><th>Cena</th><th>${L[2]}</th><th>${L[1]}</th><th>${L[0]}</th><th>Skóre</th><th>${isInfo ? 'Směr' : 'Signál'}</th></tr></thead><tbody>
   ${rows.map(d => `<tr onclick="loadCalc('${d.sym}')"><td><b>${d.sym.replace('/', '')}</b>${d.confluent ? '' : ' <span title="rámce si neodpovídají" class="sm-n">·</span>'}</td>
     <td>${fmtP(d.price, d.sym)}</td><td>${arrow(d.a1d.trend)}</td><td>${arrow(d.a4h.trend)}</td><td>${arrow(d.a1h.trend)}</td>
     <td><div class="sm-bar"><div style="width:${d.overall}%;background:${d.sig === 'bull' ? 'var(--g)' : d.sig === 'bear' ? 'var(--r)' : 'var(--t3)'}"></div></div>${d.overall}</td>
     <td>${sigTxt(d)}</td></tr>`).join('')}
-  </tbody></table><div style="font-size:10px;color:var(--t2);margin-top:4px;">${isMin ? `Režim minut: signál ${MIN_LOSS}, není to doporučení ke vstupu. ` : ''}Klepnutím na řádek předvyplníte kalkulátor. Seřazeno od nejsilnějšího signálu.</div></div>`;
+  </tbody></table><div style="font-size:10px;color:var(--t2);margin-top:4px;">${isMin ? `Režim minut: signál ${MIN_LOSS}, není to doporučení ke vstupu. ` : isSw ? `Swing: ${SWING_NOTE}, skóre je jen popis trendu, ne obchodní signál. ` : ''}Klepnutím na řádek předvyplníte kalkulátor. Seřazeno od nejsilnějšího signálu.</div></div>`;
 }
 
 function buildCard(d) {
@@ -1299,10 +1305,15 @@ function buildCard(d) {
   }
   // Režim minut: v testu ztrátový → směr jen jako informace, SL/TP a objem sbalené (ne doporučení ke vstupu)
   const minSig = d.mode === 'min' && d.sig !== 'neu';
+  // Swing: výhoda v testu A neprokázána → stejně jako minuty jen popis trendu, SL/TP a objem sbalené
+  const swSig = (d.mode || 'swing') === 'swing' && d.sig !== 'neu', infoSig = minSig || swSig;
   const sigIcon = minSig ? `${d.sig === 'bull' ? '▲ Skóre nahoru' : '▼ Skóre dolů'} – ${MIN_LOSS}`
+    : swSig ? `${d.sig === 'bull' ? '▲ Trend nahoru' : '▼ Trend dolů'} – ${SWING_NOTE}`
     : d.sig === 'bull' ? '🟢 LONG signal' : d.sig === 'bear' ? '🔴 SHORT signal' : '⚪ Žádný signal';
   const minInfo = 'Není to doporučení ke vstupu. Kód této karty na minutových datech zlata u brokera (2018–9/2025): 95 426 vstupů, průměr −0,24 R, horší než náhodná minuta téhož dne; spread sebere asi čtvrtinu rizika.'
     + (d.sym === 'XAU/USD' ? '' : ` U ${d.sym} netestováno.`);
+  const swInfo = SWING_TXT + (SWING_TESTED.includes(d.sym) ? '' : ` U ${d.sym} netestováno.`);
+  const lossNote = minSig ? MIN_LOSS : SWING_NOTE;
   let sniperTxt = '';
   if (d.sig !== 'neu') {
     const sn = computeSniperStops(p, d.atrV, d.sig === 'bull');
@@ -1338,8 +1349,8 @@ function buildCard(d) {
       <div class="score-lbl"><span>Bear 0</span><span>Skóre: ${d.overall}/100${deltaTxt}</span><span>100 Bull</span></div>
       <div class="score-bar"><div class="score-fill" style="width:${d.overall}%;background:${d.sig === 'bull' ? 'var(--g)' : d.sig === 'bear' ? 'var(--r)' : 'var(--t2)'}"></div></div>
     </div>
-    <div class="sig-box ${minSig ? 'neu' : d.sig}"><div class="sig-title">${sigIcon}</div><div style="font-size:11px;">${minSig ? minInfo : sigTxt}</div></div>${d.sym === 'XAU/USD' && d.sig !== 'neu' && typeof GOLD !== 'undefined' ? GOLD.conflict(d.sig === 'bull' ? 1 : -1, d.mode) : ''}${d.sym === 'XAU/USD' ? '<div style="font-size:11px;margin-top:4px;"><a href="#" onclick="GOLD.open();return false;" style="color:var(--g);">Zlatý detail →</a></div>' : ''}
-    ${minSig ? `<div style="margin-top:6px;">${dayBoxHtml()}</div><details class="lv-box" onclick="event.stopPropagation()"><summary>Kdybys přesto vstupoval: SL/TP a objem (${MIN_LOSS})</summary><div style="font-size:11px;margin-top:4px;">${sigTxt}</div>${sizeBox(d, true)}</details>` : sizeBox(d)}
+    <div class="sig-box ${infoSig ? 'neu' : d.sig}"><div class="sig-title">${sigIcon}</div><div style="font-size:11px;">${minSig ? minInfo : swSig ? swInfo : sigTxt}</div></div>${d.sym === 'XAU/USD' && d.sig !== 'neu' && typeof GOLD !== 'undefined' ? GOLD.conflict(d.sig === 'bull' ? 1 : -1, d.mode) : ''}${d.sym === 'XAU/USD' ? '<div style="font-size:11px;margin-top:4px;"><a href="#" onclick="GOLD.open();return false;" style="color:var(--g);">Zlatý detail →</a></div>' : ''}
+    ${infoSig ? `<div style="margin-top:6px;">${dayBoxHtml()}</div><details class="lv-box" onclick="event.stopPropagation()"><summary>Kdybys přesto vstupoval: SL/TP a objem (${lossNote})</summary><div style="font-size:11px;margin-top:4px;">${sigTxt}</div>${sizeBox(d, true)}</details>` : sizeBox(d)}
     ${levelsBox(d)}
     ${sniperTxt}
   </div>`;
@@ -2532,7 +2543,7 @@ const GOLD = (() => {
 
   // Varování ke XAU signálu scanneru: signál proti prostoru (reliéf pod 4 b.) nebo proti H1.
   // Režim minut (mode 'min'): test 1. 12. 2026 žádné z varování nedoložil (H1 a VWAP bez rozdílu, prostor < 4 b. o 0,07 R horší,
-  // ale pod prahem a signál ztrátový i bez varování) → jen informace bez „nevstupovat“. Swing a hodiny beze změny (netestováno).
+  // ale pod prahem a signál ztrátový i bez varování) → jen informace bez „nevstupovat“. Swing a hodiny: varování beze změny (v testu A netestována; samotné skóre Swing od 11. 12. jen popis trendu).
   function conflict(dir, scanMode) {
     if (!S.ts || Date.now() - S.ts > 15 * 60e3) return '';
     const why = [], isMin = scanMode === 'min';
@@ -2550,6 +2561,7 @@ const GOLD = (() => {
     if (!d || !d.sig || d.sig === 'neu') { box.innerHTML = '<span style="color:var(--t2)">Scanner: u XAU teď bez signálu.</span>'; return; }
     const dir = d.sig === 'bull' ? 1 : -1, c = conflict(dir, d.mode);
     if (d.mode === 'min') { box.innerHTML = `Scanner (minuty): skóre ${dir > 0 ? 'nahoru' : 'dolů'} – <b>${MIN_LOSS}</b>, není to pokyn ke vstupu.` + c; return; }
+    if ((d.mode || 'swing') === 'swing') { box.innerHTML = `Scanner (swing): trend ${dir > 0 ? 'nahoru' : 'dolů'} – <b>${SWING_NOTE}</b>, skóre je jen popis trendu.` + c; return; }
     box.innerHTML = `Scanner: <b style="color:var(${dir > 0 ? '--g' : '--r'})">${dir > 0 ? 'LONG' : 'SHORT'} signál</b>` + (c || ' <span style="color:var(--g)">– prostor i H1 souhlasí</span>');
   }
 
