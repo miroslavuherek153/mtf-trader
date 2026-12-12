@@ -409,6 +409,15 @@ Ceny: Binance XAUUSDT (bývá o ~5–8 b. výš než spot u brokera). Den a VWAP
 <div id="botCards"></div>
 </div>
 
+<!-- ─── PORTFOLIO (dlouhodobé investice; data z PC ve stejném status.json jako Roboti) ─── -->
+<div class="tp" id="tp-pf">
+<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+<div class="sl" style="margin:0;" id="pfSt">–</div>
+<div style="display:flex;gap:6px;"><button class="ref-btn" onclick="loadBots()">↻ Načíst</button><button class="ref-btn" onclick="openBotModal()" title="Zdroj dat">⚙</button></div>
+</div>
+<div id="pfCards"></div>
+</div>
+
 <!-- ─── KALKULÁTOR ─── -->
 <div class="tp" id="tp-calc">
 <div class="alert-box" id="alertBox"></div>
@@ -540,6 +549,7 @@ Ceny: Binance XAUUSDT (bývá o ~5–8 b. výš než spot u brokera). Den a VWAP
 <div class="nav">
 <button class="nb on" id="nb-scan" onclick="swT('scan')"><i class="ti ti-radar"></i><span>Scanner</span></button>
 <button class="nb" id="nb-bot" onclick="swT('bot')"><i class="ti ti-robot"></i><span>Roboti</span></button>
+<button class="nb" id="nb-pf" onclick="swT('pf')"><i class="ti ti-briefcase"></i><span>Portfolio</span></button>
 <button class="nb" id="nb-calc" onclick="swT('calc')"><i class="ti ti-calculator"></i><span>Kalkulátor</span></button>
 <button class="nb" id="nb-pos" onclick="swT('pos')"><i class="ti ti-list-check"></i><span>Pozice</span><span class="bdg" id="bP"></span></button>
 <button class="nb" id="nb-jnl" onclick="swT('jnl')"><i class="ti ti-notebook"></i><span>Journal</span><span class="bdg" id="bJ"></span></button>
@@ -1884,6 +1894,7 @@ async function loadBots() {
     st.textContent = '✗ ' + e.message + (botData ? ' — zobrazuji poslední uložená data' : '');
   }
   renderBots();
+  renderPf();
 }
 
 function ageMinutes(gen) {
@@ -1919,6 +1930,44 @@ function demosHtml(dm, fmt, sgn) {
       ${x.last_log ? `<div style="font-size:10px;color:var(--t2);margin-top:4px;word-break:break-word;">Poslední zápis: ${escHtml(x.last_log)}</div>` : ''}</div>`;
   });
   return h;
+}
+
+// Portfolio (2026-12-12): pozice jsou jen v souboru na PC (portfolio/pozice.csv), PC k nim každých 15 min
+// stáhne ceny z Yahoo a pošle je v soukromém status.json (část "portfolio"). V aplikaci se nic nezadává.
+function renderPf() {
+  const box = document.getElementById('pfCards'), st = document.getElementById('pfSt');
+  const d = botData, pf = d && d.portfolio;
+  if (!d) { st.textContent = '–'; box.innerHTML = `<div class="em"><i class="ti ti-briefcase"></i><p>Zatím žádná data.<br>Klikni na ⚙ a zadej soukromý repozitář a token (stejné jako u Robotů).</p></div>`; return; }
+  const age = ageMinutes(d.generated);
+  st.textContent = 'Stav z PC ' + (d.generated || '') + (age !== null ? ` (${age} min)` : '');
+  if (!pf) { box.innerHTML = `<div class="em"><i class="ti ti-briefcase"></i><p>PC zatím portfolio neposílá.</p></div>`; return; }
+  if (pf.error) { box.innerHTML = `<div class="alert-box on">⚠️ Portfolio se na PC nepodařilo sestavit: ${escHtml(pf.error)}</div>`; return; }
+  const kc = v => (v === null || v === undefined) ? '–' : Math.round(v).toLocaleString('cs-CZ') + ' Kč';
+  const num = v => (v === null || v === undefined) ? '–' : (+v).toLocaleString('cs-CZ', { maximumFractionDigits: 2 });
+  const pct = v => (v === null || v === undefined) ? '–' : `<span class="${v >= 0 ? 'pos-c' : 'neg-c'}">${v > 0 ? '+' : ''}${(+v).toLocaleString('cs-CZ', { maximumFractionDigits: 2 })} %</span>`;
+  const kcS = v => (v === null || v === undefined) ? '–' : `<span class="${v >= 0 ? 'pos-c' : 'neg-c'}">${v > 0 ? '+' : ''}${kc(v)}</span>`;
+  let h = '';
+  if (age !== null && age > 40) h += `<div class="alert-box on">⚠️ Data jsou ${age} min stará — PC neběží nebo nemá internet.</div>`;
+  (pf.errors || []).forEach(e => { h += `<div class="alert-box on">⚠️ ${escHtml(e)}</div>`; });
+  const P = pf.positions || [];
+  if (!P.length) {
+    box.innerHTML = h + `<div class="em"><i class="ti ti-briefcase"></i><p>${escHtml(pf.note || 'Zatím žádné pozice.')}<br>Pozice zapisuje Claude na PC podle toho, co mu napíšeš (ticker, počet, nákupní cena).</p></div>`;
+    return;
+  }
+  h += `<div class="card"><div class="sl">Celkem · ${P.length} ${P.length === 1 ? 'pozice' : P.length < 5 ? 'pozice' : 'pozic'}</div><div class="g3">
+    <div class="mc"><div class="ml">Hodnota</div><div class="mv">${kc(pf.total_czk)}</div></div>
+    <div class="mc"><div class="ml">Zisk / ztráta</div><div class="mv">${kcS(pf.pl_czk)}</div><div class="ml">${pct(pf.pl_pct)}</div></div>
+    <div class="mc"><div class="ml">Dnes</div><div class="mv">${kcS(pf.day_czk)}</div><div class="ml">${pct(pf.day_pct)}</div></div>
+  </div></div>`;
+  P.forEach(p => {
+    h += `<div class="card"><div class="erow" style="align-items:baseline;"><span style="font-weight:600;">${escHtml(p.name)} <span style="color:var(--t2);font-weight:400;font-size:11px;">${escHtml(p.ticker)}${p.broker ? ' · ' + escHtml(p.broker) : ''}</span></span><span>${kc(p.value_czk)} <span style="color:var(--t2);font-size:11px;">${num(p.weight_pct)} %</span></span></div>
+      <div class="erow"><span style="color:var(--t2);">${num(p.qty)} ks × ${num(p.price)} ${escHtml(p.currency)}</span><span>dnes ${pct(p.day_pct)}</span></div>
+      <div class="erow"><span style="color:var(--t2);">nákup ${p.avg ? num(p.avg) + ' ' + escHtml(p.currency) : 'nezadán'}</span><span>${p.pl_czk !== null && p.pl_czk !== undefined ? kcS(p.pl_czk) + ' · ' + pct(p.pl_pct) : '–'}</span></div>
+      <div class="erow"><span style="color:var(--t2);">od EMA200 ${p.ema200_pct === null || p.ema200_pct === undefined ? '–' : (p.ema200_pct > 0 ? '+' : '') + num(p.ema200_pct) + ' %'} · od ročního maxima ${p.from_high_pct === null || p.from_high_pct === undefined ? '–' : num(p.from_high_pct) + ' %'}</span><span style="color:var(--t3);font-size:11px;">${escHtml(p.quote_time || '')}</span></div></div>`;
+  });
+  const fx = Object.entries(pf.fx || {}).map(([k, v]) => `${escHtml(k)} ${num(v)}`).join(' · ');
+  h += `<div class="sl" style="margin-top:6px;">${escHtml(pf.source || '')}${fx ? ' · kurzy ' + fx + ' Kč' : ''}</div><div class="sl">${escHtml(pf.fx_note || '')}</div>`;
+  box.innerHTML = h;
 }
 
 function renderBots() {
@@ -1994,9 +2043,9 @@ function renderBots() {
 }
 
 // ─── TABS ─────────────────────────────────────────────────
-const TABS = ['scan', 'bot', 'calc', 'pos', 'jnl', 'exp', 'gold'];
-const TITLES = { scan: ['MTF Scanner', 'Binance + Twelve Data — živá tržní data'], bot: ['Roboti', 'Demo MT5 + opce IBKR — stav z PC'], calc: ['Kalkulátor', 'Výpočet pozice dle ATR a live ceny'], pos: ['Otevřené pozice', 'Sledování a management'], jnl: ['Trading Journal', 'Historie a equity křivka'], exp: ['Export', 'PDF a CSV report'], gold: ['Zlato · XAU/USD', 'Směr, VWAP, reliéf, úrovně, můj obchod'] };
-function swT(t) { TABS.forEach(id => { document.getElementById('tp-' + id).className = 'tp' + (id === t ? ' on' : ''); { const nb = document.getElementById('nb-' + id); if (nb) nb.className = 'nb' + (id === t || (t === 'gold' && id === 'scan') ? ' on' : ''); } }); document.getElementById('hT').textContent = TITLES[t][0]; document.getElementById('hS').textContent = TITLES[t][1]; document.getElementById('body').scrollTop = 0; if (t === 'jnl') renderJnl(); if (t === 'exp') updExp(); if (t === 'bot') { renderBots(); if (botCfg.repo && botCfg.token) loadBots(); } }
+const TABS = ['scan', 'bot', 'pf', 'calc', 'pos', 'jnl', 'exp', 'gold'];
+const TITLES = { scan: ['MTF Scanner', 'Binance + Twelve Data — živá tržní data'], bot: ['Roboti', 'Demo MT5 + opce IBKR — stav z PC'], pf: ['Portfolio', 'Dlouhodobé investice — ceny Yahoo přes PC'], calc: ['Kalkulátor', 'Výpočet pozice dle ATR a live ceny'], pos: ['Otevřené pozice', 'Sledování a management'], jnl: ['Trading Journal', 'Historie a equity křivka'], exp: ['Export', 'PDF a CSV report'], gold: ['Zlato · XAU/USD', 'Směr, VWAP, reliéf, úrovně, můj obchod'] };
+function swT(t) { TABS.forEach(id => { document.getElementById('tp-' + id).className = 'tp' + (id === t ? ' on' : ''); { const nb = document.getElementById('nb-' + id); if (nb) nb.className = 'nb' + (id === t || (t === 'gold' && id === 'scan') ? ' on' : ''); } }); document.getElementById('hT').textContent = TITLES[t][0]; document.getElementById('hS').textContent = TITLES[t][1]; document.getElementById('body').scrollTop = 0; if (t === 'jnl') renderJnl(); if (t === 'exp') updExp(); if (t === 'bot') { renderBots(); if (botCfg.repo && botCfg.token) loadBots(); } if (t === 'pf') { renderPf(); if (botCfg.repo && botCfg.token) loadBots(); } }
 function badge() { const bP = document.getElementById('bP'), bJ = document.getElementById('bJ'); if (positions.length) { bP.textContent = positions.length; bP.style.display = 'block'; } else bP.style.display = 'none'; if (journal.length) { bJ.textContent = journal.length; bJ.style.display = 'block'; } else bJ.style.display = 'none'; }
 
 function updExp() {
