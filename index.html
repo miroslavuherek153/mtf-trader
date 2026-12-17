@@ -692,7 +692,7 @@ async function fetchCandles(symbol, interval, outputsize = 55) {
   // takže doporučený SL/TP vycházel o víkendu nesmyslně těsný. Poslední svíčka zůstává vždy (aktuální cena).
   const vals = data.values.reverse();
   const live = vals.filter((c, i) => i === vals.length - 1 || parseFloat(c.high) > parseFloat(c.low));
-  return live.length >= 10 ? live : vals;
+  return okCandles(live.length >= 10 ? live : vals, symbol);
 }
 
 // Binance USD-M futures (veřejné, bez klíče, CORS povolen): zlato, krypto a akciové perpetualy.
@@ -709,8 +709,12 @@ const XAU_BASIS_FALLBACK = -6.6;
 function xauBasis() {
   try {
     const b = botData && botData.xau_basis, t = b ? Date.parse(b.last_utc) : NaN;
-    if (b && isFinite(b.v) && Math.abs(b.v) < 30 && Date.now() - t < 4 * 864e5)
-      return { v: +b.v, src: 'měří PC, ' + new Date(t).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) };
+    if (b && isFinite(b.v) && Math.abs(b.v) < 30 && Date.now() - t < 4 * 864e5) {
+      // 17. 12. 2026 (posudek Codex): při otevřeném trhu PC měří à 15 min → starší než 2 h = výslovně upozornit
+      const h = (Date.now() - t) / 36e5, stara = h > 2 && xauMarketOpen(Date.now());
+      return { v: +b.v, stara, src: 'měří PC, ' + new Date(t).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })
+        + (stara ? ` – ⚠ STARÉ ${h.toFixed(1).replace('.', ',')} h, PC asi neposílá` : '') };
+    }
   } catch (e) { /* stav z PC ještě není načtený */ }
   return { v: XAU_BASIS_FALLBACK, src: 'odhad z 1. 12. (stav z PC není)' };
 }
@@ -802,7 +806,17 @@ async function fetchBinance(sym, interval, n) {
   const isX = sym === 'XAU/USD', b = isX ? xauBasis().v : 0, sh = v => b ? (+v + b).toFixed(3) : v, now = Date.now();
   const kk = isX ? k.filter(x => xauMarketOpen(+x[0])) : k;
   if (!kk.length) throw new Error('Zlato: trh u brokera je teď zavřený (víkend nebo denní přestávka 23–24 h).');
-  return kk.map(x => ({ datetime: new Date(x[0]).toISOString(), open: sh(x[1]), high: sh(x[2]), low: sh(x[3]), close: sh(x[4]), volume: x[5], closed: +x[6] < now }));
+  return okCandles(kk.map(x => ({ datetime: new Date(x[0]).toISOString(), open: sh(x[1]), high: sh(x[2]), low: sh(x[3]), close: sh(x[4]), volume: x[5], closed: +x[6] < now })), sym);
+}
+// Oprava 17. 12. 2026 (posudek Codex): vadná svíčka (nečíselné OHLC, high < low, high/low mimo open/close) dřív prošla
+// a dala NaN v ATR/skóre/SL. Teď se vyřadí; zbude-li méně než 10 platných (nebo je vadná poslední), je to chyba, ne výsledek.
+function okCandles(c, sym) {
+  const ok = x => { const o = +x.open, h = +x.high, l = +x.low, cl = +x.close;
+    const v = x.volume, vOk = v == null || v === '' || (Number.isFinite(+v) && +v >= 0);
+    return vOk && [o, h, l, cl].every(Number.isFinite) && h >= l && h >= Math.max(o, cl) - 1e-9 && l <= Math.min(o, cl) + 1e-9; };
+  const good = c.filter(ok);
+  if (good.length < Math.min(10, c.length) || !ok(c[c.length - 1])) throw new Error('Vadná data svíček pro ' + sym + ' – výsledek nepočítám.');
+  return good;
 }
 // Jen uzavřené svíčky (oprava 2026-12-01): rozběhnutá svíčka měnila ATR/ADX/EMA podle minuty, ve kterou se skenovalo
 // (na začátku hodiny ATR až o ~6 % menší = jiný SL i objem). Twelve Data vrací rozběhnutou svíčku jako poslední.
@@ -1361,7 +1375,7 @@ function buildCard(d) {
       <div class="score-lbl"><span>Bear 0</span><span>Skóre: ${d.overall}/100${deltaTxt}</span><span>100 Bull</span></div>
       <div class="score-bar"><div class="score-fill" style="width:${d.overall}%;background:${d.sig === 'bull' ? 'var(--g)' : d.sig === 'bear' ? 'var(--r)' : 'var(--t2)'}"></div></div>
     </div>
-    <div class="sig-box ${infoSig ? 'neu' : d.sig}"><div class="sig-title">${sigIcon}</div><div style="font-size:11px;">${minSig ? minInfo : swSig ? swInfo : sigTxt}</div></div>${d.sym === 'XAU/USD' && d.sig !== 'neu' && typeof GOLD !== 'undefined' ? GOLD.conflict(d.sig === 'bull' ? 1 : -1, d.mode) : ''}${d.sym === 'XAU/USD' ? '<div style="font-size:11px;margin-top:4px;"><a href="#" onclick="GOLD.open();return false;" style="color:var(--g);">Zlatý detail →</a></div>' : ''}
+    <div class="sig-box ${infoSig ? 'neu' : d.sig}"><div class="sig-title">${sigIcon}</div><div style="font-size:11px;">${minSig ? minInfo : swSig ? swInfo : sigTxt}</div></div>${d.sym === 'XAU/USD' && d.sig !== 'neu' && typeof GOLD !== 'undefined' ? (GOLD.conflict(d.sig === 'bull' ? 1 : -1, d.mode) ?? '<div style="margin-top:6px;font-size:11px;color:var(--t2);">ℹ️ Prostor a H1 teď nelze ověřit – otevři zlatý detail.</div>') : ''}${d.sym === 'XAU/USD' ? '<div style="font-size:11px;margin-top:4px;"><a href="#" onclick="GOLD.open();return false;" style="color:var(--g);">Zlatý detail →</a></div>' : ''}
     ${infoSig ? `<div style="margin-top:6px;">${dayBoxHtml()}</div><details class="lv-box" onclick="event.stopPropagation()"><summary>Kdybys přesto vstupoval: SL/TP a objem (${lossNote})</summary><div style="font-size:11px;margin-top:4px;">${sigTxt}</div>${sizeBox(d, true)}</details>` : sizeBox(d)}
     ${levelsBox(d)}
     ${sniperTxt}
@@ -1615,6 +1629,9 @@ const snapTxt = s => !s ? '' : (s.agree > 0 ? 'se signálem' : s.agree < 0 ? 'pr
 function addPos() {
   const { lots, aRisk, pot, rr, name, dir, en, sl, tp } = lastC;
   if (!lots || lots <= 0) { alert('Nejprve správně vyplň kalkulátor (vstup, SL a zůstatek účtu).'); return; }
+  // oprava 17. 12. 2026 (posudek Codex): TP na špatné straně se dřív uložil k pozici
+  if (tp && (dir === 'long' ? tp <= en : tp >= en)) { alert('TP je na špatné straně vstupu – pozici neukládám. Oprav TP.'); return; }
+  if (!tp && !confirm('Pozice nemá TP (plánovaný zisk a R:R zůstanou prázdné). Přesto přidat?')) return;
   // Denní limit ztráty dřív jen svítil v kalkulátoru — přidání pozice nic nezastavilo.
   if (dailyLimitHit() && !confirm('Denní limit ztráty je dosažený. Opravdu přidat další pozici?')) return;
   positions.push({ id: Date.now(), name, dir, lots, entry: en, sl, tp, risk: aRisk, profit: pot, rr, snap: scanSnap(name, dir) });
@@ -2336,18 +2353,35 @@ function renderGold(d, offline) {
     <div style="font-size:11px;color:var(--t2);line-height:1.5;">Indikátory ${lean} — kontext trhu, ne obchodní signál. <a href="#" onclick="useGoldInCalc();return false;" style="color:var(--g);">Cena do kalkulátoru →</a></div>
     <button class="bp" style="margin:8px 0 0;padding:10px;font-size:14px;" onclick="GOLD.open()">Otevřít zlatý detail (směr, reliéf, úrovně, můj obchod) →</button>`;
 }
-function useGoldInCalc() {
-  let d = null;
-  try { d = JSON.parse(localStorage.getItem('mtf_gold_last') || 'null'); } catch (_) { d = null; }
-  if (!d || !d.price) return;
+// Oprava 17. 12. 2026 (posudek Codex): karta Zlato je spot Twelve Data (~1,4 b od brokera, obnova 2–3× denně) a při
+// výpadku i stará uložená data → do kalkulačky teď jde cena BROKERA (Binance H1 + naměřená báze, jako zlatý detail)
+// a ATR H1 z uzavřených svíček. Spot z karty jen když Binance nejde, a to až po potvrzení.
+async function useGoldInCalc() {
+  let price = null, atrV = null, src = '';
+  try {
+    // 200 svíček H1: i o víkendu (~48 h zavřeno) zbude páteční obchodní doba → poslední cena brokera před zavřením
+    const c = await fetchBinance('XAU/USD', '1h', 200);
+    const cl = closedOnly(c), last = c[c.length - 1], otevreno = xauMarketOpen(Date.now());
+    price = parseFloat(last.close); atrV = atr(cl);
+    src = '← cena brokera (Binance + báze ' + fmtBasis(xauBasis().v) + ', ' + (otevreno
+      ? new Date().toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' })
+      : 'TRH ZAVŘENÝ – poslední cena ' + new Date(last.datetime).toLocaleString('cs-CZ', { weekday: 'short', hour: '2-digit', minute: '2-digit' })) + ')';
+  } catch (e) {
+    let d = null;
+    try { d = JSON.parse(localStorage.getItem('mtf_gold_last') || 'null'); } catch (_) { d = null; }
+    if (!d || !d.price) { alert('Cenu zlata teď nejde načíst (' + e.message + ').'); return; }
+    if (!confirm('Cenu brokera nejde načíst (' + e.message + ').\nPoužít spot z karty Zlato (' + (d.updated || 'neznámý čas') + ')? Bývá ~1–2 b. jinde než u brokera a může být starý.')) return;
+    price = +d.price; atrV = +d.atr; src = '← spot z karty Zlato (' + (d.updated || '') + ') – NE cena brokera, ATR i cena můžou být staré';
+  }
+  if (!isFinite(price) || !isFinite(atrV)) { alert('Cena zlata vyšla neplatná – nic nevyplňuji.'); return; }
   const pill = document.querySelector('#calcPills .pi[data-sym="XAU/USD"]');
   document.querySelectorAll('#calcPills .pi').forEach(p => p.classList.toggle('on', p === pill));
   ID = { pip: 0.01, contract: 100, name: 'XAU/USD' };
   selReq++;
   lastCalcData = null; autoFilled = false;
-  document.getElementById('en').value = (+d.price).toFixed(2);
-  document.getElementById('mATR').textContent = (+d.atr).toFixed(2);
-  document.getElementById('calcSrc').textContent = '← cena z karty Zlato (' + (d.updated || '') + ')';
+  document.getElementById('en').value = price.toFixed(2);
+  document.getElementById('mATR').textContent = atrV.toFixed(2);
+  document.getElementById('calcSrc').textContent = src;
   setStopBasis('');
   calc(); swT('calc');
 }
@@ -2624,8 +2658,10 @@ const GOLD = (() => {
   // Varování ke XAU signálu scanneru: signál proti prostoru (reliéf pod 4 b.) nebo proti H1.
   // Režim minut (mode 'min'): test 1. 12. 2026 žádné z varování nedoložil (H1 a VWAP bez rozdílu, prostor < 4 b. o 0,07 R horší,
   // ale pod prahem a signál ztrátový i bez varování) → jen informace bez „nevstupovat“. Swing a hodiny: varování beze změny (v testu A netestována; samotné skóre Swing od 11. 12. jen popis trendu).
+  // Oprava 17. 12. 2026 (posudek Codex): bez čerstvého stavu zlatého detailu (> 15 min) vracelo '' a scanNote() pak
+  // v režimu hodin psal zeleně „prostor i H1 souhlasí“, i když nic neověřilo → teď null = „nelze ověřit“.
   function conflict(dir, scanMode) {
-    if (!S.ts || Date.now() - S.ts > 15 * 60e3) return '';
+    if (!S.ts || Date.now() - S.ts > 15 * 60e3) return null;
     const why = [], isMin = scanMode === 'min';
     const room = dir > 0 ? S.roomL : S.roomS;
     if (room != null && room < 4) why.push(`do překážky jen ${fmt(room)} b. (reliéf)` + (isMin ? ' – v testu o 0,07 R horší' : ''));
@@ -2639,7 +2675,13 @@ const GOLD = (() => {
     const d = (typeof lastScan === 'object' && lastScan) ? lastScan['XAU/USD'] : null;
     const box = $('scan');
     if (!d || !d.sig || d.sig === 'neu') { box.innerHTML = '<span style="color:var(--t2)">Scanner: u XAU teď bez signálu.</span>'; return; }
-    const dir = d.sig === 'bull' ? 1 : -1, c = conflict(dir, d.mode);
+    const dir = d.sig === 'bull' ? 1 : -1, c0 = conflict(dir, d.mode);
+    const c = c0 === null ? ' <span style="color:var(--t2)">– prostor a H1 nelze ověřit (data zlatého detailu chybí nebo jsou starší 15 min)</span>' : c0;
+    const vek = d.ts ? Math.round((Date.now() - d.ts) / 60000) : null;
+    if (vek === null || vek > 15) {
+      box.innerHTML = `<span style="color:var(--t2)">Scanner: výsledek je <b>zastaralý</b> (${vek === null ? 'neznámé stáří' : 'sken z ' + new Date(d.ts).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' }) + ', před ' + vek + ' min'}) – spusť sken znovu.</span>`;
+      return;
+    }
     if (d.mode === 'min') { box.innerHTML = `Scanner (minuty): skóre ${dir > 0 ? 'nahoru' : 'dolů'} – <b>${MIN_LOSS}</b>, není to pokyn ke vstupu.` + c; return; }
     if ((d.mode || 'swing') === 'swing') { box.innerHTML = `Scanner (swing): trend ${dir > 0 ? 'nahoru' : 'dolů'} – <b>${SWING_NOTE}</b>, skóre je jen popis trendu.` + c; return; }
     box.innerHTML = `Scanner: <b style="color:var(${dir > 0 ? '--g' : '--r'})">${dir > 0 ? 'LONG' : 'SHORT'} signál</b>` + (c || ' <span style="color:var(--g)">– prostor i H1 souhlasí</span>');
@@ -2749,6 +2791,10 @@ const GOLD = (() => {
     const tp = parseFloat($('t-tp').value), { e, sl, dSl, riskUsd, lots } = lotsNow();
     if (lots === 0) { alert('Na toto riziko se obchod nevejde: i nejmenší objem 0,01 lotu by riskoval víc. Zmenši stop, nebo neobchoduj.'); return; }
     if (!isFinite(e) || !(dSl > 0) || !lots) { alert('Vyplň vstup a SL na správné straně (a zůstatek v Kalkulátoru).'); return; }
+    // oprava 17. 12. 2026 (posudek Codex): TP na špatné straně se dřív uložil se záporným plánovaným ziskem
+    if ($('t-tp').value.trim() !== '' && !isFinite(tp)) { alert('TP není číslo – oprav ho, nebo ho smaž.'); return; }
+    if (isFinite(tp) && (tp - e) * tSide <= 0) { alert('TP je na špatné straně vstupu – pozici neukládám. Oprav TP.'); return; }
+    if (!isFinite(tp) && !confirm('Pozice nemá TP (plánovaný zisk a R:R zůstanou prázdné). Přesto přidat?')) return;
     if (typeof dailyLimitHit === 'function' && dailyLimitHit() && !confirm('Denní limit ztráty je dosažený. Opravdu přidat další pozici?')) return;
     const L = Math.round(lots * 100) / 100;               // lotsNow už zaokrouhlil dolů na 0,01
     const dTp = isFinite(tp) ? (tp - e) * tSide : 0;
