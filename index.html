@@ -593,6 +593,11 @@ Ceny: Binance XAUUSDT (bývá o ~5–8 b. výš než spot u brokera). Den a VWAP
 <div class="modal-title">Zapsat výsledek obchodu</div>
 <div class="modal-sub" id="closeModalSub">Zadej skutečný zisk/ztrátu v USD (záporné číslo = ztráta).</div>
 <div class="fi"><input type="number" id="closePlInput" step="0.01" inputmode="decimal" placeholder="např. -12.50 nebo 34"></div>
+<div class="modal-row" id="closeQuick" style="margin:6px 0;">
+<button class="bs" style="flex:1;" onclick="quickPl('sl')">SL zasažen</button>
+<button class="bs" style="flex:1;" onclick="quickPl('be')">Na vstupu</button>
+<button class="bs" style="flex:1;" onclick="quickPl('tp')">TP zasažen</button>
+</div>
 <div class="modal-err" id="closeErr">Zadej platné číslo.</div>
 <div class="modal-row">
 <button class="bs" style="flex:1;" onclick="closeCloseModal()">Zrušit</button>
@@ -1660,12 +1665,36 @@ function openCloseModal(data) {
   document.getElementById('closeErr').classList.remove('on');
   document.getElementById('closeModalBg').classList.add('on');
 }
+// 23. 12. 2026 (uživatel: "Měli být SL, ale je jen nula"): výsledek se zadává ručně, proto rychlá tlačítka
+// SL = −riziko, TP = +plánovaný zisk, Na vstupu = 0; a varování, když se ukládá 0.
+function quickPl(k) {
+  const d = pendingClose || {};
+  const v = k === 'sl' ? -(+d.aRisk || 0) : k === 'tp' ? (+d.pot || 0) : 0;
+  document.getElementById('closePlInput').value = v.toFixed(2);
+}
+// Úprava už zapsaného obchodu v Journalu (ťuknutí na kartu)
+function editJnl(id) {
+  const j = journal.find(x => x.id === id);
+  if (!j) return;
+  pendingClose = { lots: j.lots, aRisk: j.risk, pot: j.profit, rr: j.rr, name: j.name, dir: j.dir, en: j.entry, sl: j.sl, tp: j.tp, posId: null, snap: j.snap || null, gv: j.gv || null, editId: id };
+  document.getElementById('closeModalSub').textContent = `Oprava: ${j.name.replace('/', '')} · ${j.dir === 'long' ? 'Long' : 'Short'} · ${j.lots.toFixed(2)} lotů · teď ${j.pl >= 0 ? '+' : ''}${(+j.pl).toFixed(2)} $ — zadej správný výsledek v USD.`;
+  document.getElementById('closePlInput').value = (+j.pl).toFixed(2);
+  document.getElementById('closeErr').classList.remove('on');
+  document.getElementById('closeModalBg').classList.add('on');
+}
 function closeCloseModal() { document.getElementById('closeModalBg').classList.remove('on'); pendingClose = null; }
 function confirmClose() {
   const raw = document.getElementById('closePlInput').value;
   const plN = parseFloat(raw);
   if (raw === '' || isNaN(plN)) { document.getElementById('closeErr').classList.add('on'); return; }
-  const { lots, aRisk, pot, rr, name, dir, en, sl, tp, posId, snap, gv } = pendingClose;
+  const { lots, aRisk, pot, rr, name, dir, en, sl, tp, posId, snap, gv, editId } = pendingClose;
+  if (plN === 0 && !confirm('Výsledek 0 $ = obchod skončil přesně na vstupu. Opravdu? (SL zasažen = −' + (+aRisk || 0).toFixed(2) + ' $)')) return;
+  if (editId) {
+    const j = journal.find(x => x.id === editId);
+    if (j) j.pl = plN;
+    save(); renderJnl(); badge(); chkLim(); closeCloseModal();
+    return;
+  }
   journal.push({ id: Date.now(), ts: new Date().toISOString(), name, dir, lots, entry: en, sl, tp, risk: aRisk, profit: pot, rr, pl: plN, snap: snap || null, gv: gv || null });
   if (posId !== null && posId !== undefined) { positions = positions.filter(p => p.id !== posId); renderPos(); }
   save(); renderJnl(); badge(); chkLim();
@@ -1838,7 +1867,7 @@ function renderJnl() {
   const em = document.getElementById('emJ'), list = document.getElementById('jlist');
   if (!n) { em.style.display = 'block'; list.innerHTML = ''; return; }
   em.style.display = 'none';
-  list.innerHTML = journal.slice().reverse().map(j => `<div class="jc">
+  list.innerHTML = journal.slice().reverse().map(j => `<div class="jc" onclick="if(!event.target.closest('.delbtn'))editJnl(${j.id})" style="cursor:pointer;" title="Ťukni pro opravu výsledku">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
       <span style="font-size:14px;font-weight:500;color:var(--t1);">${j.name.replace('/', '')}</span>
       <div style="display:flex;align-items:center;gap:8px;">
